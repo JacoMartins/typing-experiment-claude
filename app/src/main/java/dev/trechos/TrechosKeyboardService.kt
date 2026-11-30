@@ -140,6 +140,9 @@ class TrechosKeyboardService : InputMethodService() {
     private var traceCommittedHere = false
     private var traceCommitting = false
     private var traceTrail: TrailView? = null
+    private var stripDownX = 0f
+    private var stripDownY = 0f
+    private var stripDecided = false
     /** Balão acima do dedo com o token da célula sob ele (o dedo cobre a célula). */
     private var traceBubble: TextView? = null
     /** Atualização adiada da célula sob o dedo (ela não muda enquanto o dedo está nela). */
@@ -1135,7 +1138,7 @@ class TrechosKeyboardService : InputMethodService() {
 
     /** Região (0..8) de um token: a célula da grade que corresponde à primeira letra no QWERTY. */
     private fun regionOf(token: String): Int? {
-        if (token.startsWith(" ")) return null
+        // "␣de" (termina a palavra e começa a próxima) vai para a região da letra depois do espaço
         val c = token.firstOrNull { it.isLetter() } ?: return null
         val base = Predictor.strip(c.lowercaseChar().toString()).firstOrNull() ?: return null
         val i = REGIONS.indexOfFirst { base in it }
@@ -2147,8 +2150,16 @@ class TrechosKeyboardService : InputMethodService() {
             // Traço: o gesto pode COMEÇAR numa letra de cima e seguir pela grade sem levantar o dedo
             k.setOnTouchListener { v, ev ->
                 if (mode != Mode.TRACO) return@setOnTouchListener false   // fora do Traço: toque comum
-                // deslizar na horizontal rola a faixa (ela nos manda CANCEL e o traço é descartado);
-                // descer em direção à grade continua o traço
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { stripDownX = ev.rawX; stripDownY = ev.rawY; stripDecided = false }
+                    MotionEvent.ACTION_MOVE -> if (!stripDecided) {
+                        val dx = abs(ev.rawX - stripDownX)
+                        val dy = abs(ev.rawY - stripDownY)
+                        // primeiro movimento mais para baixo que para o lado: é traço; a faixa não rola
+                        if (dy > dp(3) && dy >= dx) { v.parent?.requestDisallowInterceptTouchEvent(true); stripDecided = true }
+                        else if (dx > dp(3)) stripDecided = true   // para o lado: deixa a faixa rolar
+                    }
+                }
                 onTraceTouch(ev)
                 true
             }
