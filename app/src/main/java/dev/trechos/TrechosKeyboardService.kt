@@ -1166,6 +1166,9 @@ class TrechosKeyboardService : InputMethodService() {
             val r = regionOf(l) ?: continue
             if (chosen[r] == null) { chosen[r] = l; rankOf[r] = 60 }
         }
+        // espaço sempre no mesmo lugar: terminar a palavra vira sempre o mesmo movimento
+        chosen[SPACE_CELL] = " "
+        rankOf[SPACE_CELL] = 0
         cellViews.forEachIndexed { i, cell ->
             val tok = chosen[i]
             val shown = tok?.let { caseLike(before, it, wholeWord = false) }
@@ -1287,7 +1290,9 @@ class TrechosKeyboardService : InputMethodService() {
 
     private fun traceCommit(c: KeyView) {
         val tag = c.tag as? String ?: return
-        if (c in letterViews) {
+        if (tag == " ") {
+            space()
+        } else if (c in letterViews) {
             // letra da faixa: escreve a letra; a grade se refaz a partir dela
             typeLetter(tag)
         } else {
@@ -2549,8 +2554,10 @@ class TrechosKeyboardService : InputMethodService() {
         private val ARMED_BG = Color.parseColor("#33415A")
 
         /** Regiões do Traço: o QWERTY encolhido numa grade 3x3 (linha a linha). */
-        private val REGIONS = listOf("qwe", "rtyu", "iop", "asd", "fgh", "jkl", "zxc", "vbn", "m")
-        private val REGION_LABELS = listOf("qwe", "rtyu", "iop", "asd", "fgh", "jkl", "zxc", "vbn", "m")
+        private val REGIONS = listOf("qwe", "rtyu", "iop", "asd", "fgh", "jkl", "zxc", "vbnm", "")
+        private val REGION_LABELS = listOf("qwe", "rtyu", "iop", "asd", "fgh", "jkl", "zxc", "vbnm", "")
+        /** Célula fixa do espaço no Traço (embaixo à direita, como no QWERTY). */
+        private const val SPACE_CELL = 8
         /** Gesto calmo: tempo que enche a barrinha de uma célula, e bônus de onde o dedo soltou. */
         private const val CALM_FULL_MS = 500L
         private const val CALM_END_BONUS_MS = 250L
