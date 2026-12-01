@@ -42,6 +42,10 @@ class SettingsState(private val context: Context) {
 
     fun updateHybridLetters(v: Int) { hybridLetters = v; prefs.edit().putInt(Prefs.HYBRID_LETTERS, v).apply() }
 
+    var traceLefty by mutableStateOf(prefs.getBoolean(Prefs.TRACE_LEFTY, false))
+        private set
+    fun updateTraceLefty(v: Boolean) { traceLefty = v; prefs.edit().putBoolean(Prefs.TRACE_LEFTY, v).apply() }
+
     var swipe by mutableStateOf(prefs.getBoolean(Prefs.SWIPE, true))
         private set
     fun updateSwipe(v: Boolean) { swipe = v; prefs.edit().putBoolean(Prefs.SWIPE, v).apply() }

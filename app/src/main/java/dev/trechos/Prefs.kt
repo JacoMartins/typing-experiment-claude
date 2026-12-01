@@ -27,6 +27,9 @@ object Prefs {
     /** Modo Fluxo: tempo parado sobre uma célula para escrever o token (ms). */
     const val DWELL_MS = "fluxo_permanencia"
 
+    /** Traço para canhotos: letras à esquerda e tokens à direita. */
+    const val TRACE_LEFTY = "traco_canhoto"
+
     /** Sinal da tela de configurações para o teclado zerar as métricas. */
     const val METRICS_RESET = "metricas_reset"
 
@@ -49,7 +52,7 @@ object Prefs {
     const val ONE_HAND_WIDTH = 0.82f
 
     /** Preferências que mudam o layout do teclado (exigem recriar a View). */
-    val LAYOUT_KEYS = setOf(HEIGHT, LAYOUT, FLOAT_WIDTH, PREVIEW)
+    val LAYOUT_KEYS = setOf(HEIGHT, LAYOUT, FLOAT_WIDTH, PREVIEW, TRACE_LEFTY)
 
     fun of(context: Context): SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 }
