@@ -95,10 +95,13 @@ fun KeyboardScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier =
                 "Deslize pelas letras; passe pelo espaço sem levantar o dedo para emendar a próxima palavra.",
                 checked = state.swipe, onChange = state::updateSwipe
             )
-            SwitchRow(
-                PhIcons.Regular.ArrowLineLeft, "Traço para canhotos",
-                "Letras à esquerda e tokens à direita (padrão: tokens à esquerda, letras à direita).",
-                checked = state.traceLefty, onChange = state::updateTraceLefty
+            SliderRow(
+                icon = PhIcons.Regular.Timer,
+                title = "Pausa que escolhe (modo Traço)",
+                value = state.dwellMs.coerceIn(100, 600).toFloat(),
+                range = 100f..600f,
+                valueLabel = "${state.dwellMs.coerceIn(100, 600)} ms",
+                onChange = { state.updateDwellMs(((it / 10).roundToInt() * 10)) }
             )
 
             SectionTitle("Idiomas")

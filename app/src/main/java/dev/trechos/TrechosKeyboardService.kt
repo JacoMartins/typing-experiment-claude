@@ -144,15 +144,6 @@ class TrechosKeyboardService : InputMethodService() {
     private val traceLetterKeys = ArrayList<Pair<KeyView, String>>()
     private var traceLettersBlock: View? = null
     private var traceInLetters = false
-    /** Lado dos tokens mostra as palavras que o desenho pode ser (ao vivo, durante o swipe). */
-    private var traceCandidates: List<String> = emptyList()
-    private var traceCandidateMode = false
-    private var traceLiveAt = 0L
-    private var traceSeq = 0
-    private var traceLefty = false
-    /** Ordem de preenchimento das células (mais perto das letras primeiro) e a célula do ␣. */
-    private var traceOrder = IntArray(0)
-    private var traceSpaceCell = 7
     private val traceSeg = ArrayList<FloatArray>()
     private var stripDownX = 0f
     private var stripDownY = 0f
@@ -347,7 +338,6 @@ class TrechosKeyboardService : InputMethodService() {
         floatWidth = prefs.getFloat(Prefs.FLOAT_WIDTH, 0.75f).coerceIn(0.45f, 1f)
         haptic = prefs.getBoolean(Prefs.HAPTIC, true)
         previewOn = prefs.getBoolean(Prefs.PREVIEW, true)
-        traceLefty = prefs.getBoolean(Prefs.TRACE_LEFTY, false)
         hybridLetters = prefs.getInt(Prefs.HYBRID_LETTERS, 4).coerceIn(2, 5)
         swipeOn = prefs.getBoolean(Prefs.SWIPE, true)
         pauseMs = prefs.getInt(Prefs.DWELL_MS, 220).coerceIn(100, 600).toLong()
@@ -1228,9 +1218,6 @@ class TrechosKeyboardService : InputMethodService() {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 traceActive = true
-                traceSeq++
-                traceCandidateMode = false
-                traceCandidates = emptyList()
                 traceRecent.clear(); traceRecent.addLast(floatArrayOf(x, y))
                 prepareTraceKeys()
                 val start = textBefore()
@@ -1242,6 +1229,7 @@ class TrechosKeyboardService : InputMethodService() {
                 if (inTraceLetters(x, y)) {
                     traceInLetters = true
                     traceSeg.clear(); traceSeg.add(floatArrayOf(x, y))
+                    traceLetterAt(x, y)?.isPressed = true
                 } else {
                     traceInLetters = false
                     traceEnter(traceTargetAt(x, y), x, y, isStart = true)
@@ -1254,25 +1242,19 @@ class TrechosKeyboardService : InputMethodService() {
                 if (traceRecent.size > 6) traceRecent.removeFirst()
                 val nowLetters = inTraceLetters(x, y)
                 if (traceInLetters && !nowLetters) {
-                    // saiu das letras para os tokens: os tokens viram as palavras do desenho
+                    // saiu das letras para os tokens: escreve a palavra desenhada e segue
+                    finishTraceLetters(allowTap = false)
                     traceInLetters = false
-                    if (traceSegLength() >= gestureKeyW * 0.6f) {
-                        decodeTraceNow()
-                        traceCandidateMode = traceCandidates.isNotEmpty()
-                        showTraceTokens(pieces)
-                    }
                     traceEnter(traceTargetAt(x, y), x, y, isStart = false)
                 } else if (!traceInLetters && nowLetters) {
-                    // voltou para as letras sem escolher: entra a palavra mais provável; começa outra
+                    // voltou para as letras: começa outra palavra
                     traceLeave(x, y)
-                    commitTopCandidate()
                     traceCell?.isPressed = false
                     traceCell = null
                     traceInLetters = true
                     traceSeg.clear(); traceSeg.add(floatArrayOf(x, y))
                 } else if (traceInLetters) {
                     traceSeg.add(floatArrayOf(x, y))
-                    liveDecode()
                 } else {
                     val t = traceTargetAt(x, y)
                     if (t !== traceCell) { traceLeave(x, y); traceEnter(t, x, y, isStart = false) }
@@ -1281,85 +1263,20 @@ class TrechosKeyboardService : InputMethodService() {
                 if (!traceInLetters) moveTraceBubble(x, y)
             }
             MotionEvent.ACTION_UP -> {
-                if (traceInLetters) {
-                    finishTraceLetters(allowTap = true)
-                } else {
-                    val c = traceCell
-                    if (c != null && c in cellViews && !traceCommittedHere) traceCommit(c) else commitTopCandidate()
-                }
-                traceCandidateMode = false
-                traceCandidates = emptyList()
-                traceEnd()
-                showTraceTokens(pieces)
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                traceCandidateMode = false
-                traceCandidates = emptyList()
+                if (traceInLetters) finishTraceLetters(allowTap = true)
+                else traceCell?.let { c -> if (c in cellViews && !traceCommittedHere) traceCommit(c) }
+                traceLetterKeys.forEach { it.first.isPressed = false }
                 traceEnd()
             }
+            MotionEvent.ACTION_CANCEL -> { traceLetterKeys.forEach { it.first.isPressed = false }; traceEnd() }
         }
-    }
-
-    private fun traceSegLength(): Float {
-        var len = 0f
-        for (i in 1 until traceSeg.size) len += kotlin.math.hypot(traceSeg[i][0] - traceSeg[i - 1][0], traceSeg[i][1] - traceSeg[i - 1][1])
-        return len
-    }
-
-    /** Durante o swipe nas letras: a cada ~120 ms decodifica o desenho até aqui e mostra as candidatas. */
-    private fun liveDecode() {
-        val now = android.os.SystemClock.uptimeMillis()
-        if (now - traceLiveAt < 120 || traceSegLength() < gestureKeyW * 0.6f) return
-        traceLiveAt = now
-        val p = predictor ?: return
-        val pts = traceSeg.toList()
-        val keys = gestureKeys
-        val kw = gestureKeyW
-        val seq = traceSeq
-        bg {
-            val words = try { p.decodeGesture(pts, keys, kw, gestureContext, 7) } catch (_: Exception) { emptyList() }
-            main.post {
-                if (seq != traceSeq || !traceInLetters || words.isEmpty()) return@post
-                traceCandidates = words
-                traceCandidateMode = true
-                showTraceTokens(pieces)
-            }
-        }
-    }
-
-    /** Decodificação final do desenho (espera até 300 ms) para as candidatas estarem prontas. */
-    private fun decodeTraceNow() {
-        val p = predictor ?: return
-        val pts = traceSeg.toList()
-        traceSeg.clear()
-        val keys = gestureKeys
-        val kw = gestureKeyW
-        var result: List<String> = emptyList()
-        val done = java.util.concurrent.CountDownLatch(1)
-        bg {
-            result = try { p.decodeGesture(pts, keys, kw, gestureContext, 7) } catch (_: Exception) { emptyList() }
-            done.countDown()
-        }
-        if (done.await(300, java.util.concurrent.TimeUnit.MILLISECONDS) && result.isNotEmpty()) traceCandidates = result
-    }
-
-    /** Se há palavras do desenho esperando escolha, escreve a mais provável. */
-    private fun commitTopCandidate() {
-        if (!traceCandidateMode) return
-        val w = traceCandidates.firstOrNull()
-        traceCandidateMode = false
-        if (w != null) {
-            bg { gestureContext += "$w " }
-            commitGestureWord(w, traceCandidates)
-        }
-        traceCandidates = emptyList()
     }
 
     private fun inTraceLetters(x: Float, y: Float): Boolean {
         val b = traceLettersBlock ?: return false
         val loc = IntArray(2)
         b.getLocationOnScreen(loc)
-        return x >= loc[0] && x < loc[0] + b.width && y >= loc[1] && y < loc[1] + b.height
+        return y >= loc[1] && y < loc[1] + b.height
     }
 
     /** Geometria das letras do Traço para o decodificador de swipe. */
@@ -1388,7 +1305,6 @@ class TrechosKeyboardService : InputMethodService() {
         if (pts.isEmpty()) return
         var len = 0f
         for (i in 1 until pts.size) len += kotlin.math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
-        traceCandidateMode = false
         if (len < gestureKeyW * 0.6f) {
             if (!allowTap) return
             val first = pts.first()
@@ -1506,18 +1422,7 @@ class TrechosKeyboardService : InputMethodService() {
 
     private fun traceCommit(c: KeyView) {
         val tag = c.tag as? String ?: return
-        if (traceCandidateMode && c in cellViews) {
-            // palavra do desenho escolhida no lado dos tokens (o ␣ aceita a mais provável)
-            val chosen = if (tag == " ") traceCandidates.firstOrNull()
-                else traceCandidates.firstOrNull { it.equals(tag.trim(), ignoreCase = true) } ?: tag.trim()
-            val alts = traceCandidates
-            traceCandidateMode = false
-            traceCandidates = emptyList()
-            if (chosen != null) {
-                bg { gestureContext += "$chosen " }
-                commitGestureWord(chosen, alts)
-            }
-        } else if (tag == " ") {
+        if (tag == " ") {
             space()
         } else if (c in letterViews) {
             // letra da faixa: escreve a letra; a grade se refaz a partir dela
@@ -2351,68 +2256,57 @@ class TrechosKeyboardService : InputMethodService() {
     }
 
     /**
-     * Traço lado a lado: QWERTY (3 fileiras, mais estreito) de um lado e tokens do outro.
-     * Destro (padrão): tokens à esquerda, letras à direita. Canhoto: o contrário.
-     *  - Letras: deslizar desenha a palavra (swipe); tocar escreve a letra. As mais prováveis
-     *    ficam destacadas, sem mudar de lugar.
-     *  - Tokens: 7 atalhos e o ␣ fixo. Enquanto você desliza nas letras, eles mostram AO VIVO
-     *    as palavras que o desenho pode ser; levar o dedo até uma delas escolhe.
+     * Traço em duas camadas:
+     *  - em cima, letras FIXAS em 2 fileiras (as fileiras de cima e do meio do QWERTY no lugar
+     *    de sempre; z x c / v b n m à direita). Deslizar desenha a palavra (como o swipe);
+     *    tocar escreve a letra. As letras mais prováveis ficam destacadas, sem mudar de lugar.
+     *  - embaixo, 7 tokens (atalhos da previsão) e o ␣ fixo no canto.
+     * Um gesto pode ir das letras aos tokens e voltar, sem levantar o dedo.
      */
     private fun buildTrace(): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val area = SwipeLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             capture = { ev -> traceLetterAt(ev.rawX, ev.rawY) != null || keyUnder(cellViews, ev.rawX, ev.rawY) != null }
             onCaptured = { ev -> onTrace2Touch(ev) }
         }
-        // letras: QWERTY normal, com o recuo das fileiras de baixo
         val letters = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for ((row, inset) in listOf("qwertyuiop" to 0f, "asdfghjkl" to 0.5f, "zxcvbnm" to 1.5f)) {
+        for ((ri, row) in TRACE_ROWS.withIndex()) {
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            if (inset > 0f) r.addView(View(this), LinearLayout.LayoutParams(0, kh(55), inset))
-            for (ch in row) {
+            for ((ci, ch) in row.withIndex()) {
                 val base = ch.toString()
-                val k = kv(base, KEY_BG, 18f)
+                val k = kv(base, KEY_BG, 19f)
                 k.insetX = dp(2).toFloat()
                 traceLetterKeys.add(k to base)
-                r.addView(k, LinearLayout.LayoutParams(0, kh(55), 1f))
+                // pequeno respiro entre o bloco principal e as letras da 3ª fileira do QWERTY
+                val lp = LinearLayout.LayoutParams(0, kh(46), 1f)
+                if (ci == TRACE_SPLIT[ri]) lp.leftMargin = dp(6)
+                r.addView(k, lp)
             }
-            if (inset > 0f) r.addView(View(this), LinearLayout.LayoutParams(0, kh(55), inset))
             letters.addView(r)
         }
+        area.addView(letters)
         traceLettersBlock = letters
-        // tokens: 4 fileiras x 2 colunas
-        val tokens = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (r in 0 until 4) {
+        for (r in 0 until 2) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (c in 0 until 2) {
-                val cell = kv(bg = CELL_BG, sp = 17f, bold = true) { v -> pickPiece(v) }
+            for (c in 0 until 4) {
+                val cell = kv(bg = CELL_BG, sp = 21f, bold = true) { v -> pickPiece(v) }
                 cell.pressedBg = CELL_PRESSED
-                cell.insetX = dp(2).toFloat()
                 cellViews.add(cell)
-                row.addView(cell, LinearLayout.LayoutParams(0, (kh(55) * 3) / 4, 1f))
+                row.addView(cell, LinearLayout.LayoutParams(0, kh(60), 1f).margins())
             }
-            tokens.addView(row)
-        }
-        // a coluna de tokens encostada nas letras é a "interna": a mais provável fica ali, e o ␣ embaixo dela
-        val inner = if (traceLefty) 0 else 1
-        traceOrder = (0 until 4).map { it * 2 + inner }.plus((0 until 4).map { it * 2 + (1 - inner) }).toIntArray()
-        traceSpaceCell = 3 * 2 + inner
-        if (traceLefty) {
-            area.addView(letters, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.64f))
-            area.addView(tokens, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.36f))
-        } else {
-            area.addView(tokens, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.36f))
-            area.addView(letters, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.64f))
+            val side = if (r == 0) kv(bg = FN_BG, iconRes = R.drawable.ic_backspace).also { repeating(it) { backspace() }; gridBackKey = it }
+                else enterKey()
+            row.addView(side, LinearLayout.LayoutParams(0, kh(60), 0.8f).margins())
+            area.addView(row)
         }
         col.addView(area)
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bottom.addView(kv("ABC", FN_BG, 17f) { setMode(Mode.QWERTY) }, keyParams(1.2f))
-        bottom.addView(kv(bg = FN_BG, iconRes = R.drawable.ic_backspace).also { repeating(it) { backspace() }; gridBackKey = it }, keyParams(1.1f))
-        bottom.addView(kv(",", FN_BG, 22f) { punct(",") }, keyParams(0.8f))
-        bottom.addView(spaceKey().also { gridSpaceKey = it }, keyParams(2.6f))
-        bottom.addView(kv(".", FN_BG, 22f) { punct(".") }, keyParams(0.8f))
-        bottom.addView(enterKey(), keyParams(1.2f))
+        bottom.addView(kv("ABC", FN_BG, 17f) { setMode(Mode.QWERTY) }, keyParams(1.25f))
+        bottom.addView(kv(",", FN_BG, 22f) { punct(",") }, keyParams(0.9f))
+        bottom.addView(spaceKey().also { gridSpaceKey = it }, keyParams(3.2f))
+        bottom.addView(kv(".", FN_BG, 22f) { punct(".") }, keyParams(0.9f))
+        bottom.addView(kv("?", FN_BG, 22f) { punct("?") }, keyParams(0.9f))
         col.addView(bottom)
         return col
     }
@@ -2420,34 +2314,24 @@ class TrechosKeyboardService : InputMethodService() {
     private fun traceLetterAt(x: Float, y: Float): KeyView? =
         keyUnder(traceLetterKeys.map { it.first }, x, y)
 
-    /**
-     * Tokens do Traço. Durante um swipe nas letras, mostram as palavras candidatas do desenho;
-     * fora dele, os 7 tokens mais prováveis (os melhores na coluna encostada nas letras) e o ␣.
-     */
+    /** Tokens do Traço: os 7 mais prováveis (ordem de leitura) e o ␣ fixo no último lugar. */
     private fun showTraceTokens(list: List<String>) {
         val before = textBefore()
-        val candidates = traceCandidateMode && traceCandidates.isNotEmpty()
-        val toks = if (candidates) traceCandidates.map { "$it " }
-            else list.filter { it != " " }.drop(page * 7)
-        val slots = traceOrder.filter { it != traceSpaceCell }
-        val byCell = HashMap<Int, String>()
-        slots.forEachIndexed { i, cellIdx -> toks.getOrNull(i)?.let { byCell[cellIdx] = it } }
-        byCell[traceSpaceCell] = " "
+        val toks = list.filter { it != " " }.drop(page * 7).take(7)
         cellViews.forEachIndexed { i, cell ->
-            val tok = byCell[i]
-            val shown = tok?.let { if (it == " ") " " else caseLike(before, it, wholeWord = candidates) }
-            val bg = when { tok == " " -> FN_BG; candidates -> ACCENT_BG; else -> CELL_BG }
+            val tok = if (i == cellViews.size - 1) " " else toks.getOrNull(i)
+            val shown = tok?.let { if (it == " ") " " else caseLike(before, it, wholeWord = false) }
             cell.hint = null
             if (traceActive && cell === traceCell) {
-                tracePending = Triple(cell, shown, bg)
+                tracePending = Triple(cell, shown, if (tok == " ") FN_BG else CELL_BG)
                 return@forEachIndexed
             }
-            applyTraceCell(cell, shown, bg, animate = traceActive)
+            applyTraceCell(cell, shown, if (tok == " ") FN_BG else CELL_BG, animate = traceActive)
         }
         // letras mais prováveis destacadas (sem mudar de lugar)
         val hot = letters.take(5).map { Predictor.strip(it.lowercase()) }.toSet()
         for ((k, base) in traceLetterKeys) {
-            k.bg = if (!candidates && base in hot) ARMED_BG else KEY_BG
+            k.bg = if (base in hot) ARMED_BG else KEY_BG
             k.label = if (shift != Shift.OFF) base.uppercase() else base
             k.invalidate()
         }
@@ -2892,6 +2776,10 @@ class TrechosKeyboardService : InputMethodService() {
         /** Célula fixa do espaço no Traço (embaixo à direita, como no QWERTY). */
         private const val SPACE_CELL = 8
 
+        /** Letras do Traço em 2 fileiras: fileiras de cima e do meio no lugar; a 3ª à direita. */
+        private val TRACE_ROWS = listOf("qwertyuiopzxc", "asdfghjklvbnm")
+        /** Onde começam as letras da 3ª fileira do QWERTY em cada linha (respiro visual). */
+        private val TRACE_SPLIT = intArrayOf(10, 9)
         /** Gesto calmo: tempo que enche a barrinha de uma célula, e bônus de onde o dedo soltou. */
         private const val CALM_FULL_MS = 500L
         private const val CALM_END_BONUS_MS = 250L
