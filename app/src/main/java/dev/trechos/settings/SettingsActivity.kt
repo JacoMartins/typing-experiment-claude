@@ -17,6 +17,7 @@ class SettingsActivity : ComponentActivity() {
         dev.trechos.CrashLog.install(this)
         enableEdgeToEdge()
         state = SettingsState(this)
+        state.requestedTab = intent?.getStringExtra(EXTRA_TAB)
         setContent {
             TrechosTheme {
                 SettingsApp(state)
@@ -24,9 +25,19 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(EXTRA_TAB)?.let { state.requestedTab = it }
+    }
+
     override fun onResume() {
         super.onResume()
         state.resumeTick++
         state.refreshCrash()
+    }
+
+    companion object {
+        /** Aba para abrir direto (nome de SettingsDestinations, ex.: "METRICS"). */
+        const val EXTRA_TAB = "aba"
     }
 }

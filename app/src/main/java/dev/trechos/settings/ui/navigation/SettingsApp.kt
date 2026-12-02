@@ -83,6 +83,13 @@ fun SettingsApp(state: SettingsState) {
         }
     }
     var current by rememberSaveable { mutableStateOf(SettingsDestinations.HOME) }
+    // aberto pelo atalho do teclado (ex.: menu ⋯ → Métricas): vai direto para a aba pedida
+    androidx.compose.runtime.LaunchedEffect(state.requestedTab) {
+        state.requestedTab?.let { tab ->
+            SettingsDestinations.entries.firstOrNull { it.name == tab }?.let { current = it }
+            state.requestedTab = null
+        }
+    }
     var barSpace by remember { mutableStateOf(Spacing.none) }
 
     Box(Modifier.fillMaxSize()) {

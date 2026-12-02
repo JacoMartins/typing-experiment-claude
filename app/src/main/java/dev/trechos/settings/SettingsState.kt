@@ -22,6 +22,11 @@ import java.io.File
  * na hora; o teclado escuta essas preferências e se ajusta sozinho.
  */
 class SettingsState(private val context: Context) {
+    companion object {
+        /** Ações que contam como correção (apagar, trocar a leitura de um glifo). */
+        val CORRECTIONS = setOf(Telemetry.BACKSPACE, Telemetry.GLYPH_UNDO, Telemetry.GLYPH_ALT)
+    }
+
     private val prefs = Prefs.of(context)
 
     var height by mutableFloatStateOf(prefs.getFloat(Prefs.HEIGHT, 1f))
@@ -64,6 +69,9 @@ class SettingsState(private val context: Context) {
         languages = TrechosKeyboardService.LANGUAGE_FILES.keys.filter { it in next }
         prefs.edit().putString(Prefs.LANGUAGES, languages.joinToString(",")).apply()
     }
+
+    /** Aba pedida por quem abriu a tela (ex.: o atalho de métricas do teclado). */
+    var requestedTab by mutableStateOf<String?>(null)
 
     /** Aumenta sempre que a tela volta ao primeiro plano (para reler o status do teclado). */
     var resumeTick by mutableIntStateOf(0)
@@ -123,6 +131,61 @@ class SettingsState(private val context: Context) {
             else java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.time)
         Telemetry(context).use { it.summary(since) }
     } catch (_: Exception) { emptyList() }
+
+    private fun sinceDay(period: Int): String {
+        val cal = java.util.Calendar.getInstance()
+        if (period == 1) cal.add(java.util.Calendar.DAY_OF_YEAR, -6)
+        return if (period == 2) "0000-00-00"
+            else java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.time)
+    }
+
+    /** Evolução por dia (letras, tempo ativo, correções) por modo. */
+    fun daily(period: Int): List<Telemetry.Day> = try {
+        Telemetry(context).use { it.daily(sinceDay(period)) }
+    } catch (_: Exception) { emptyList() }
+
+    /** Resumo legível das métricas (sem nenhum texto digitado), para compartilhar. */
+    fun metricsSummary(period: Int): String {
+        val rows = metrics(period)
+        val names = mapOf("QWERTY" to "QWERTY", "TRECHOS" to "Grade", "HIBRIDO" to "Híbrido", "TRACO" to "Traço", "GLIFO" to "Glifos")
+        val sb = StringBuilder("Métricas do Trechos (" + listOf("hoje", "últimos 7 dias", "tudo")[period] + ")\n")
+        for ((mode, list) in rows.groupBy { it.mode }) {
+            val chars = list.filter { it.chars > 0 }.sumOf { it.chars }
+            val corr = list.filter { it.source in CORRECTIONS }.sumOf { it.count }
+            val ms = list.sumOf { it.gapSum }
+            if (ms <= 0) continue
+            val ppm = (chars / 5.0) / (ms / 60_000.0)
+            sb.append("• ${names[mode] ?: mode}: %.1f ppm, %d letras, %.1f%% correções, %.1f min\n"
+                .format(java.util.Locale("pt", "BR"), ppm, chars, if (chars > 0) 100.0 * corr / chars else 0.0, ms / 60_000.0))
+        }
+        val glyphs = rows.filter { it.source == Telemetry.GLYPH }.sumOf { it.count }
+        if (glyphs > 0) {
+            val wrong = rows.filter { it.source == Telemetry.GLYPH_ALT || it.source == Telemetry.GLYPH_UNDO }.sumOf { it.count }
+            sb.append("• Glifos: %d desenhados, %.0f%% lidos certo\n".format(java.util.Locale("pt", "BR"), glyphs, 100.0 * (glyphs - wrong).coerceAtLeast(0) / glyphs))
+        }
+        sb.append("(ppm = palavras por minuto, contando 5 letras por palavra; nenhum texto digitado é incluído)")
+        return sb.toString()
+    }
+
+    /** Abre o compartilhar do Android com o resumo em texto e o CSV completo em anexo. */
+    fun shareMetrics(period: Int) {
+        val summary = metricsSummary(period)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            putExtra(Intent.EXTRA_SUBJECT, "Métricas do Trechos")
+            putExtra(Intent.EXTRA_TEXT, summary)
+            type = "text/plain"
+        }
+        try {
+            val dir = File(context.cacheDir, "metricas").apply { mkdirs() }
+            val file = File(dir, "trechos-metricas.csv")
+            file.writeText(Telemetry(context).use { it.csv() })
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".arquivos", file)
+            intent.type = "text/csv"
+            intent.putExtra(Intent.EXTRA_STREAM, uri)
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: Exception) { /* sem anexo: vai só o resumo */ }
+        context.startActivity(Intent.createChooser(intent, "Compartilhar métricas").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 
     fun copyMetricsCsv() {
         val csv = try { Telemetry(context).use { it.csv() } } catch (_: Exception) { return }

@@ -48,6 +48,23 @@ class Telemetry(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 1) 
         return out
     }
 
+    /** Por dia e modo: letras escritas, tempo ativo e correções (para a curva de aprendizado). */
+    data class Day(val day: String, val mode: String, val chars: Int, val activeMs: Long, val corrections: Int)
+
+    fun daily(sinceDay: String): List<Day> {
+        val out = ArrayList<Day>()
+        readableDatabase.rawQuery(
+            "SELECT day, mode, SUM(CASE WHEN chars > 0 THEN chars ELSE 0 END), " +
+                "SUM(CASE WHEN gap >= 0 THEN gap ELSE 0 END), " +
+                "SUM(CASE WHEN source IN ('$BACKSPACE', '$GLYPH_UNDO', '$GLYPH_ALT') THEN 1 ELSE 0 END) " +
+                "FROM ev WHERE day >= ? GROUP BY day, mode ORDER BY day",
+            arrayOf(sinceDay)
+        ).use { c ->
+            while (c.moveToNext()) out.add(Day(c.getString(0), c.getString(1), c.getInt(2), c.getLong(3), c.getInt(4)))
+        }
+        return out
+    }
+
     /** Todas as ações em CSV (para analisar numa planilha). */
     fun csv(): String {
         val sb = StringBuilder("timestamp,dia,modo,fonte,caracteres,intervalo_ms\n")
@@ -72,6 +89,8 @@ class Telemetry(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 1) 
         const val PUNCT = "pontuacao"
         const val BACKSPACE = "apagar"
         const val GLYPH = "glifo"           // palavra desenhada na tela preta (modo Glifos)
+        const val GLYPH_ALT = "glifo_troca" // trocou a palavra lida por outra da barra (erro de leitura)
+        const val GLYPH_UNDO = "glifo_apagado" // apagou uma palavra desenhada
 
         /** Intervalos maiores que isto são pausa (parou de digitar), não tempo de decisão. */
         const val PAUSE_MS = 8_000L

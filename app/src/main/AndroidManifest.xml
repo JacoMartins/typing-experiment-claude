@@ -17,6 +17,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Só para anexar o CSV das métricas ao compartilhar (arquivo no cache do app) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.arquivos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/arquivos" />
+        </provider>
+
         <service
             android:name=".TrechosKeyboardService"
             android:exported="true"

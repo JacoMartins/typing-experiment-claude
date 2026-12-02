@@ -37,6 +37,11 @@ import dev.trechos.settings.ui.components.SectionTitle
 import dev.trechos.settings.ui.theme.Spacing
 import icons.PhIcons
 import icons.regular.Copy
+import icons.regular.ShareNetwork
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import icons.regular.Trash
 import java.util.Locale
 
@@ -61,6 +66,8 @@ fun MetricsScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier = 
     var confirm by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     val rows = remember(period, reload, state.resumeTick) { state.metrics(period) }
+    // a evolução olha todos os dias (mostra os últimos 14), qualquer que seja o período
+    val days = remember(reload, state.resumeTick) { state.daily(2) }
 
     ScreenComponent(modifier) {
         Header("Métricas")
@@ -88,6 +95,42 @@ fun MetricsScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier = 
                     modifier = Modifier.padding(Spacing.mdLg)
                 )
             } else {
+                SectionTitle("Qual modo está rendendo mais")
+                Text(
+                    "Palavras por minuto enquanto você está digitando (pausas longas não contam). " +
+                        "Correções = apagar ou trocar uma palavra lida errado.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = Spacing.mdLg, vertical = Spacing.xs)
+                )
+                ModeComparison(rows)
+
+                val glyphs = rows.filter { it.source == Telemetry.GLYPH }.sumOf { it.count }
+                if (glyphs > 0) {
+                    val wrong = rows.filter { it.source == Telemetry.GLYPH_ALT || it.source == Telemetry.GLYPH_UNDO }.sumOf { it.count }
+                    val ok = 100.0 * (glyphs - wrong).coerceAtLeast(0) / glyphs
+                    SectionTitle("Glifos")
+                    StatCard(
+                        big = "${fmt(ok, 0)}%",
+                        title = "dos glifos lidos certo",
+                        detail = "$glyphs desenhados · ${rows.filter { it.source == Telemetry.GLYPH_ALT }.sumOf { it.count }} trocados na barra · " +
+                            "${rows.filter { it.source == Telemetry.GLYPH_UNDO }.sumOf { it.count }} apagados"
+                    )
+                }
+
+                val byMode = days.groupBy { it.mode }.filterValues { l -> l.count { it.activeMs >= MIN_DAY_MS } >= 2 }
+                if (byMode.isNotEmpty()) {
+                    SectionTitle("Evolução por dia")
+                    Text(
+                        "Cada barra é um dia (ppm). É aqui que dá para ver se um modo novo, como os glifos, " +
+                            "fica mais rápido com o treino.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = Spacing.mdLg, vertical = Spacing.xs)
+                    )
+                    for ((mode, list) in byMode) DailyCard(MODE_NAMES[mode] ?: mode, list.filter { it.activeMs >= MIN_DAY_MS }.takeLast(14))
+                }
+
                 SectionTitle("Velocidade por modo")
                 for ((mode, list) in rows.groupBy { it.mode }) ModeCard(MODE_NAMES[mode] ?: mode, list)
 
@@ -118,6 +161,8 @@ fun MetricsScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier = 
             }
 
             SectionTitle("Dados")
+            NavigationRow(PhIcons.Regular.ShareNetwork, "Compartilhar métricas",
+                "Resumo em texto + planilha CSV. Só números e tempos, nunca o que você escreveu.") { state.shareMetrics(period) }
             NavigationRow(PhIcons.Regular.Copy, if (copied) "Copiado" else "Copiar tudo como CSV",
                 "Para analisar numa planilha (uma linha por ação).") { state.copyMetricsCsv(); copied = true }
             NavigationRow(PhIcons.Regular.Trash, "Zerar métricas", "Começa uma medição nova.") { confirm = true }
@@ -139,7 +184,7 @@ fun MetricsScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier = 
 @Composable
 private fun ModeCard(name: String, rows: List<Telemetry.Row>) {
     val chars = rows.filter { it.chars > 0 }.sumOf { it.chars }
-    val deletes = rows.filter { it.source == Telemetry.BACKSPACE }.sumOf { it.count }
+    val deletes = rows.filter { it.source in SettingsState.CORRECTIONS }.sumOf { it.count }
     val activeMs = rows.sumOf { it.gapSum }
     val wpm = if (activeMs > 0) (chars / 5.0) / (activeMs / 60_000.0) else 0.0
     val corr = if (chars > 0) 100.0 * deletes / chars else 0.0
@@ -171,5 +216,101 @@ private fun SourceRow(name: String, share: Double, detail: String) {
             Text("${fmt(share, 0)}% do texto", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         }
         Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Dias com menos que isso de digitação ativa ficam de fora da evolução (pouco dado). */
+private const val MIN_DAY_MS = 30_000L
+
+private fun ppm(chars: Int, ms: Long) = if (ms > 0) (chars / 5.0) / (ms / 60_000.0) else 0.0
+
+/** Barras horizontais: ppm de cada modo, do mais rápido para o mais lento. */
+@Composable
+private fun ModeComparison(rows: List<Telemetry.Row>) {
+    data class M(val name: String, val ppm: Double, val corr: Double, val minutes: Double)
+    val ms = rows.groupBy { it.mode }.map { (mode, l) ->
+        val chars = l.filter { it.chars > 0 }.sumOf { it.chars }
+        val active = l.sumOf { it.gapSum }
+        val corr = l.filter { it.source in SettingsState.CORRECTIONS }.sumOf { it.count }
+        M(MODE_NAMES[mode] ?: mode, ppm(chars, active), if (chars > 0) 100.0 * corr / chars else 0.0, active / 60_000.0)
+    }.filter { it.minutes > 0 }.sortedByDescending { it.ppm }
+    val max = ms.maxOfOrNull { it.ppm }?.coerceAtLeast(1.0) ?: return
+    val barColor = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Spacing.md).clip(RoundedCornerShape(28.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer).padding(Spacing.mdLg),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+    ) {
+        for (m in ms) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(m.name, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
+                Text("${fmt(m.ppm)} ppm", style = MaterialTheme.typography.bodyLarge)
+            }
+            Canvas(Modifier.fillMaxWidth().height(10.dp)) {
+                val r = CornerRadius(size.height / 2, size.height / 2)
+                drawRoundRect(track, cornerRadius = r)
+                drawRoundRect(barColor, size = Size((size.width * (m.ppm / max)).toFloat().coerceAtLeast(size.height), size.height), cornerRadius = r)
+            }
+            Text(
+                "${fmt(m.corr)}% de correções · ${fmt(m.minutes)} min" + if (m.minutes < 2) " · pouco dado ainda" else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/** Número grande com explicação (ex.: acerto dos glifos). */
+@Composable
+private fun StatCard(big: String, title: String, detail: String) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Spacing.md).clip(RoundedCornerShape(28.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer).padding(Spacing.mdLg)
+    ) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(big, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+            Text("  $title", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(bottom = 4.dp))
+        }
+        Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Barras verticais finas: ppm de cada dia de um modo, com o primeiro e o último dia escritos. */
+@Composable
+private fun DailyCard(name: String, days: List<Telemetry.Day>) {
+    val values = days.map { ppm(it.chars, it.activeMs) }
+    val max = values.maxOrNull()?.coerceAtLeast(1.0) ?: return
+    val barColor = MaterialTheme.colorScheme.primary
+    val axis = MaterialTheme.colorScheme.outlineVariant
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Spacing.md).clip(RoundedCornerShape(28.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer).padding(Spacing.mdLg)
+    ) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
+            val delta = values.last() - values.first()
+            Text(
+                (if (delta >= 0) "+" else "") + "${fmt(delta)} ppm desde ${days.first().day.substring(8)}/${days.first().day.substring(5, 7)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.height(Spacing.sm))
+        Canvas(Modifier.fillMaxWidth().height(64.dp)) {
+            val n = values.size
+            val slot = size.width / n
+            val barW = (slot - 2.dp.toPx()).coerceAtMost(14.dp.toPx())
+            drawLine(axis, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
+            values.forEachIndexed { i, v ->
+                val h = (size.height * (v / max)).toFloat().coerceAtLeast(2.dp.toPx())
+                val x = slot * i + (slot - barW) / 2
+                drawRoundRect(barColor, topLeft = Offset(x, size.height - h), size = Size(barW, h), cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()))
+            }
+        }
+        Row {
+            Text("${fmt(values.first())} ppm", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            Text("hoje/último: ${fmt(values.last())} ppm", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }

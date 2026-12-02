@@ -150,7 +150,9 @@ class TrechosKeyboardService : InputMethodService() {
     private var glyphPad: GlyphPad? = null
     @Volatile private var glyphTemplates: List<Glyphs.Template> = emptyList()
     private var glyphTplKey = ""
+    /** Traços da frase na ordem em que foram desenhados; [glyphBoxes]: (centroX, centroY, altura). */
     private val glyphStrokes = ArrayList<List<Glyphs.Cand>>()
+    private val glyphBoxes = ArrayList<FloatArray>()
     private var glyphText = ""
     private var glyphBase = ""
     private var glyphCapFirst = false
@@ -1121,6 +1123,7 @@ class TrechosKeyboardService : InputMethodService() {
 
     private fun glyphReset() {
         glyphStrokes.clear()
+        glyphBoxes.clear()
         glyphText = ""
         glyphAlts = emptyList()
         glyphSeq++
@@ -1152,12 +1155,13 @@ class TrechosKeyboardService : InputMethodService() {
             val cands = Glyphs.recognize(pts, tpl, sizeKb, 8).filter { it.word != Glyphs.DELETE }
             main.post {
                 if (seq != glyphSeq || cands.isEmpty()) return@post
-                if (!glyphPhraseIntact()) { glyphStrokes.clear(); glyphText = ""; pad.clearInk() }
+                if (!glyphPhraseIntact()) { glyphStrokes.clear(); glyphBoxes.clear(); glyphText = ""; pad.clearInk() }
                 if (glyphStrokes.isEmpty()) {
                     glyphBase = contextText()
                     glyphCapFirst = shift != Shift.OFF || autoCaps()
                 }
                 glyphStrokes.add(cands)
+                glyphBoxes.add(glyphBox(pts))
                 track(Telemetry.GLYPH, cands[0].word.length + 1)
                 pad.showGhost(cands[0].template, pts, cands[0].word)
                 glyphDecode(pts)
@@ -1165,23 +1169,41 @@ class TrechosKeyboardService : InputMethodService() {
         }
     }
 
-    /** Decodifica a frase inteira e reescreve o que mudou. */
+    /** (centroX, centroY, altura mínima de uma linha) da caixa de um traço. */
+    private fun glyphBox(pts: List<FloatArray>): FloatArray {
+        var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        for (q in pts) { minX = minOf(minX, q[0]); maxX = maxOf(maxX, q[0]); minY = minOf(minY, q[1]); maxY = maxOf(maxY, q[1]) }
+        return floatArrayOf((minX + maxX) / 2, (minY + maxY) / 2, maxOf(maxY - minY, dp(36).toFloat()))
+    }
+
+    /**
+     * Decodifica a frase inteira na ordem de leitura (esquerda → direita, linha de cima → de baixo)
+     * e reescreve o que mudou. As alternativas da barra são do último traço desenhado.
+     */
     private fun glyphDecode(lastStroke: List<FloatArray>? = null) {
         val p = predictor ?: return
-        val strokes = ArrayList(glyphStrokes)
+        val order = Glyphs.readingOrder(glyphBoxes)
+        val strokes = order.map { glyphStrokes[it] }
+        val focus = order.indexOf(glyphStrokes.lastIndex)
         val base = glyphBase.let { if (it.isNotEmpty() && it.last().isLetterOrDigit()) "$it " else it }
         val seq = ++glyphDecodeSeq
         bg {
             val (best, alts) = Glyphs.decodePhrase(strokes, { prev, ws ->
                 p.wordPriors(base + prev.joinToString(" ") + (if (prev.isEmpty()) "" else " "), ws)
-            })
+            }, focus = focus)
             main.post {
                 if (seq != glyphDecodeSeq) return@post
                 glyphWrite(best)
-                val last = best.lastOrNull()
-                glyphAlts = alts.filter { it != last }.take(3)
-                if (last != null && lastStroke != null) {
-                    glyphPad?.showGhost(strokes.last().firstOrNull { it.word == last }?.template, lastStroke, glyphShown(best).last())
+                val shown = glyphShown(best)
+                // palavra embaixo de cada traço (na ordem em que foram desenhados)
+                val byDraw = Array(order.size) { "" }
+                order.forEachIndexed { pos, drawIdx -> byDraw[drawIdx] = shown.getOrElse(pos) { "" } }
+                // teclas de uma letra não têm tinta na tela: ficam fora dos rótulos
+                glyphPad?.setLabels(byDraw.filterIndexed { i, _ -> glyphStrokes.getOrNull(i)?.firstOrNull()?.template?.pts?.isNotEmpty() == true })
+                val focused = best.getOrNull(focus)
+                glyphAlts = alts.filter { it != focused }.take(3)
+                if (focused != null && lastStroke != null) {
+                    glyphPad?.showGhost(strokes[focus].firstOrNull { it.word == focused }?.template, lastStroke, shown[focus])
                 }
                 showWords(glyphAlts, clickable = true)
                 words = glyphAlts
@@ -1221,6 +1243,7 @@ class TrechosKeyboardService : InputMethodService() {
         val last = glyphStrokes.lastOrNull() ?: return
         val c = last.firstOrNull { it.word == w } ?: return
         glyphStrokes[glyphStrokes.lastIndex] = listOf(c)
+        track(Telemetry.GLYPH_ALT, 0)
         glyphDecode()
     }
 
@@ -1233,6 +1256,9 @@ class TrechosKeyboardService : InputMethodService() {
         }
         track(Telemetry.GLYPH, w.length + 1)
         glyphStrokes.add(listOf(Glyphs.Cand(w, 0.0, Glyphs.Template(w, w, emptyList()))))
+        // sem traço: entra logo depois do último, na mesma linha
+        val last = glyphBoxes.lastOrNull()
+        glyphBoxes.add(if (last != null) floatArrayOf(last[0] + 1f, last[1], last[2]) else floatArrayOf(0f, 0f, dp(36).toFloat()))
         glyphDecode()
     }
 
@@ -1257,10 +1283,11 @@ class TrechosKeyboardService : InputMethodService() {
 
     /** Apaga a última palavra da frase (ou, sem frase aberta, a palavra antes do cursor). */
     private fun glyphDelete() {
-        track(Telemetry.BACKSPACE, -1)
         if (glyphStrokes.isNotEmpty() && glyphPhraseIntact()) {
-            glyphStrokes.removeAt(glyphStrokes.lastIndex)
-            glyphPad?.dropLastInk()
+            track(Telemetry.GLYPH_UNDO, 0)
+            val removed = glyphStrokes.removeAt(glyphStrokes.lastIndex)
+            glyphBoxes.removeAt(glyphBoxes.lastIndex)
+            if (removed.firstOrNull()?.template?.pts?.isNotEmpty() == true) glyphPad?.dropLastInk()
             if (glyphStrokes.isEmpty()) {
                 glyphWrite(emptyList())
                 glyphReset()
@@ -1269,6 +1296,7 @@ class TrechosKeyboardService : InputMethodService() {
             return
         }
         glyphReset()
+        track(Telemetry.BACKSPACE, -1)
         val ic = currentInputConnection ?: return
         val sel = ic.getSelectedText(0)
         if (!sel.isNullOrEmpty()) { ic.commitText("", 1); return }
@@ -2216,6 +2244,11 @@ class TrechosKeyboardService : InputMethodService() {
         if (mode != Mode.HIBRIDO) item("Híbrido: letra + trechos", R.drawable.ic_rows) { setMode(Mode.HIBRIDO) }
         if (mode != Mode.TRACO) item("Traço: tokens num gesto só", R.drawable.ic_dots_six) { setMode(Mode.TRACO) }
         if (mode != Mode.GLIFO) item("Glifos: desenhe palavras", R.drawable.ic_scribble) { setMode(Mode.GLIFO) }
+        item("Métricas", R.drawable.ic_chart) {
+            startActivity(Intent(this, dev.trechos.settings.SettingsActivity::class.java)
+                .putExtra(dev.trechos.settings.SettingsActivity.EXTRA_TAB, "METRICS")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        }
         item("Configurações", R.drawable.ic_settings) {
             startActivity(Intent(this, dev.trechos.settings.SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }

@@ -1,6 +1,7 @@
 package dev.trechos.predict
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.ln
@@ -239,17 +240,18 @@ object Glyphs {
     /**
      * Decodifica a frase inteira: cada traço tem seus candidatos; a probabilidade de cada palavra
      * depois das anteriores ([prior]) ajuda a desempatar e pode corrigir palavras já mostradas
-     * ("eu acho quem" → "eu acho que"). Devolve a melhor sequência e as alternativas da última.
+     * ("eu acho quem" → "eu acho que"). Devolve a melhor sequência e as alternativas da posição
+     * [focus] (por padrão a última), mantendo as outras palavras como estão.
      */
     fun decodePhrase(
         strokes: List<List<Cand>>,
         prior: (previous: List<String>, words: Collection<String>) -> Map<String, Float>,
         beam: Int = 6,
+        focus: Int = strokes.lastIndex,
     ): Pair<List<String>, List<String>> {
         data class Hyp(val words: List<String>, val score: Double)
         var hyps = listOf(Hyp(emptyList(), 0.0))
-        var lastAlts: List<String> = emptyList()
-        for ((idx, cands) in strokes.withIndex()) {
+        for (cands in strokes) {
             val next = ArrayList<Hyp>()
             for (h in hyps) {
                 val pr = prior(h.words, cands.map { it.word })
@@ -260,12 +262,33 @@ object Glyphs {
             }
             next.sortByDescending { it.score }
             hyps = next.distinctBy { it.words }.take(beam)
-            if (idx == strokes.lastIndex) {
-                val best = hyps.first().words.dropLast(1)
-                lastAlts = next.filter { it.words.dropLast(1) == best }.map { it.words.last() }.distinct()
-            }
         }
-        return hyps.first().words to lastAlts
+        val best = hyps.first().words
+        val alts = strokes.getOrNull(focus)?.let { cands ->
+            val pr = prior(best.take(focus), cands.map { it.word })
+            cands.sortedByDescending { it.shapeScore + LM_WEIGHT * ln((pr[it.word] ?: 0f).coerceAtLeast(PRIOR_FLOOR).toDouble()) }
+                .map { it.word }.distinct()
+        } ?: emptyList()
+        return best to alts
+    }
+
+    /**
+     * Ordem de leitura dos traços, como numa página: da esquerda para a direita e, em linhas
+     * de baixo, de novo da esquerda. Cada caixa é (centroX, centroY, altura). Devolve os índices
+     * na ordem de leitura.
+     */
+    fun readingOrder(boxes: List<FloatArray>): List<Int> {
+        class Line(var cy: Float, var h: Float, val items: ArrayList<Int>)
+        val lines = ArrayList<Line>()
+        for ((i, b) in boxes.withIndex()) {
+            val line = lines.minByOrNull { abs(it.cy - b[1]) }
+            if (line != null && abs(line.cy - b[1]) < max(line.h, b[2]) * 0.6f) {
+                line.items.add(i)
+                line.cy = (line.cy * (line.items.size - 1) + b[1]) / line.items.size
+                line.h = max(line.h, b[2])
+            } else lines.add(Line(b[1], b[2], arrayListOf(i)))
+        }
+        return lines.sortedBy { it.cy }.flatMap { l -> l.items.sortedBy { boxes[it][0] } }
     }
 
     /** Desvio do traço para a forma (em unidades do traço normalizado). */

@@ -59,6 +59,10 @@ class GlyphPad(context: Context, private val accent: Int) : View(context) {
     private val current = ArrayList<FloatArray>()
     private val currentPath = Path()
     private val phraseInk = ArrayList<Path>()
+    /** Caixa de cada traço da frase (mesma ordem de [phraseInk]) e a palavra lida nele. */
+    private val boxes = ArrayList<RectF>()
+    private val labels = ArrayList<String>()
+    private val labelText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f * dp; textAlign = Paint.Align.CENTER }
     private var downAt = 0L
 
     private var ghost: List<FloatArray>? = null
@@ -66,10 +70,18 @@ class GlyphPad(context: Context, private val accent: Int) : View(context) {
     private var ghostWord = ""
     private var ghostAt = 0L
 
-    fun clearInk() { phraseInk.clear(); invalidate() }
+    fun clearInk() { phraseInk.clear(); boxes.clear(); labels.clear(); invalidate() }
 
     /** Remove a tinta do último traço (quando a palavra é apagada). */
-    fun dropLastInk() { phraseInk.removeLastOrNull(); invalidate() }
+    fun dropLastInk() { phraseInk.removeLastOrNull(); boxes.removeLastOrNull(); labels.removeLastOrNull(); invalidate() }
+
+    /** Palavra lida em cada traço (na ordem em que foram desenhados), escrita embaixo dele. */
+    fun setLabels(words: List<String>) {
+        labels.clear()
+        labels.addAll(words.take(boxes.size))
+        while (labels.size < boxes.size) labels.add("")
+        invalidate()
+    }
 
     /** Mostra o glifo ideal reconhecido sobre onde o traço foi feito. */
     fun showGhost(template: Glyphs.Template?, stroke: List<FloatArray>, word: String) {
@@ -93,6 +105,13 @@ class GlyphPad(context: Context, private val accent: Int) : View(context) {
             canvas.drawText(hint, w / 2, h - 10f * dp, hintText)
         }
         for (p in phraseInk) canvas.drawPath(p, oldInk)
+        labelText.color = accent
+        for (i in boxes.indices) {
+            val l = labels.getOrNull(i) ?: continue
+            if (l.isEmpty()) continue
+            val b = boxes[i]
+            canvas.drawText(l, b.centerX(), minOf(b.bottom + 14f * dp, height - 4f * dp), labelText)
+        }
         if (current.isNotEmpty()) canvas.drawPath(currentPath, ink)
         drawGhost(canvas)
     }
@@ -179,6 +198,8 @@ class GlyphPad(context: Context, private val accent: Int) : View(context) {
                     onTap?.invoke()
                 } else {
                     phraseInk.add(Path(currentPath))
+                    boxes.add(boxOf(pts))
+                    labels.add("")
                     currentPath.reset()
                     invalidate()
                     onStroke?.invoke(pts)
@@ -187,6 +208,12 @@ class GlyphPad(context: Context, private val accent: Int) : View(context) {
             MotionEvent.ACTION_CANCEL -> { current.clear(); currentPath.reset(); invalidate() }
         }
         return true
+    }
+
+    private fun boxOf(p: List<FloatArray>): RectF {
+        var minX = Float.MAX_VALUE; var minY = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+        for (q in p) { minX = minOf(minX, q[0]); maxX = maxOf(maxX, q[0]); minY = minOf(minY, q[1]); maxY = maxOf(maxY, q[1]) }
+        return RectF(minX, minY, maxX, maxY)
     }
 
     private fun addPoint(x: Float, y: Float) {
