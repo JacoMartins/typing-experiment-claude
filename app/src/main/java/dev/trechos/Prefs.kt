@@ -27,6 +27,10 @@ object Prefs {
     /** Modo Fluxo: tempo parado sobre uma célula para escrever o token (ms). */
     const val DWELL_MS = "fluxo_permanencia"
 
+    /** Modo Glifos: conjunto ("mao" = glifos à mão; "qwerty" = forma do swipe) e se a cola aparece. */
+    const val GLYPH_SET = "glifos_conjunto"
+    const val GLYPH_CHEAT = "glifos_cola"
+
     /** Sinal da tela de configurações para o teclado zerar as métricas. */
     const val METRICS_RESET = "metricas_reset"
 

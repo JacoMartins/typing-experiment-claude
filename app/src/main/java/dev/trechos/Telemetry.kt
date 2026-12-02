@@ -71,6 +71,7 @@ class Telemetry(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 1) 
         const val SPACE = "espaco"
         const val PUNCT = "pontuacao"
         const val BACKSPACE = "apagar"
+        const val GLYPH = "glifo"           // palavra desenhada na tela preta (modo Glifos)
 
         /** Intervalos maiores que isto são pausa (parou de digitar), não tempo de decisão. */
         const val PAUSE_MS = 8_000L

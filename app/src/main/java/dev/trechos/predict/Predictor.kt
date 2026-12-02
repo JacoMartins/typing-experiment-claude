@@ -441,6 +441,24 @@ class Predictor(val language: String = "pt") {
         return out
     }
 
+    /**
+     * Probabilidade de cada palavra de [words] vir logo depois de [textBefore]
+     * (contexto, memória pessoal, documento), para os glifos desempatarem formas parecidas.
+     */
+    fun wordPriors(textBefore: String, words: Collection<String>): Map<String, Float> {
+        rebuildIfDirty()
+        val ctx = parse(textBefore).copy(prefix = "")
+        val lm = wordCandidates(ctx, accentInsensitive = true)
+        val totalFreq = freq.values.sum().coerceAtLeast(1f)
+        return words.associateWith { w -> lm[w] ?: (0.3f * (freq[w] ?: 0f) / totalFreq) }
+    }
+
+    /** As [n] palavras mais frequentes do vocabulário (para os modelos de forma dos glifos). */
+    fun topVocabulary(n: Int): List<String> {
+        rebuildIfDirty()
+        return freq.entries.sortedByDescending { it.value }.take(n).map { it.key }
+    }
+
     /** Monta os índices de busca já na carga, para a primeira consulta não travar. */
     fun warmUp() = rebuildIfDirty()
 
