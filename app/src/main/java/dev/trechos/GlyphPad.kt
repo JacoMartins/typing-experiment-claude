@@ -75,6 +75,13 @@ class GlyphPad(context: Context, private val accent: Int) : View(context) {
     /** Remove a tinta do último traço (quando a palavra é apagada). */
     fun dropLastInk() { phraseInk.removeLastOrNull(); boxes.removeLastOrNull(); labels.removeLastOrNull(); invalidate() }
 
+    /** Palavra lida no último traço, escrita embaixo dele. */
+    fun setLastLabel(word: String) {
+        if (labels.isEmpty()) return
+        labels[labels.lastIndex] = word
+        invalidate()
+    }
+
     /** Palavra lida em cada traço (na ordem em que foram desenhados), escrita embaixo dele. */
     fun setLabels(words: List<String>) {
         labels.clear()
@@ -200,6 +207,8 @@ class GlyphPad(context: Context, private val accent: Int) : View(context) {
                     phraseInk.add(Path(currentPath))
                     boxes.add(boxOf(pts))
                     labels.add("")
+                    // só os últimos glifos ficam na tela (os mais antigos somem)
+                    while (phraseInk.size > MAX_INK) { phraseInk.removeAt(0); boxes.removeAt(0); labels.removeAt(0) }
                     currentPath.reset()
                     invalidate()
                     onStroke?.invoke(pts)
@@ -225,5 +234,6 @@ class GlyphPad(context: Context, private val accent: Int) : View(context) {
 
     companion object {
         private const val GHOST_MS = 900L
+        private const val MAX_INK = 8
     }
 }
