@@ -148,6 +148,8 @@ class TrechosKeyboardService : InputMethodService() {
 
     // ---- modo Glifos: a frase aberta (traços desde o último toque) e o que já foi escrito dela
     private var glyphPad: GlyphPad? = null
+    /** Swipe abreviado ("prcs" → preciso) ligado. */
+    @Volatile private var abbrOn = true
     @Volatile private var glyphTemplates: List<Glyphs.Template> = emptyList()
     private var glyphTplKey = ""
     /** Texto que o último glifo escreveu (palavra + espaço) e as outras leituras dele. */
@@ -281,6 +283,7 @@ class TrechosKeyboardService : InputMethodService() {
             for ((w, c) in store.followers(Predictor.vocabKey(lang), 5000)) p.addUserWord(w, c, USER_WEIGHT)
             if (lang == "pt") for ((w, c) in store.followers("", 5000)) p.addUserWord(w, c, USER_WEIGHT)
             p.warmUp()
+            p.abbreviations = abbrOn
             predictors[lang] = p
             main.post { refresh() }
         }
@@ -351,6 +354,8 @@ class TrechosKeyboardService : InputMethodService() {
         previewOn = prefs.getBoolean(Prefs.PREVIEW, true)
         hybridLetters = prefs.getInt(Prefs.HYBRID_LETTERS, 4).coerceIn(2, 5)
         swipeOn = prefs.getBoolean(Prefs.SWIPE, true)
+        abbrOn = prefs.getBoolean(Prefs.SWIPE_ABBR, true)
+        predictors.values.forEach { it.abbreviations = abbrOn }
         pauseMs = prefs.getInt(Prefs.DWELL_MS, 220).coerceIn(100, 600).toLong()
         languages = (prefs.getString(Prefs.LANGUAGES, "pt,en") ?: "pt,en")
             .split(',').filter { it in LANGUAGE_FILES }.ifEmpty { listOf("pt") }
@@ -371,7 +376,7 @@ class TrechosKeyboardService : InputMethodService() {
                 bg { try { t?.writableDatabase?.delete("ev", null, null) } catch (_: Exception) {} }
                 lastEventAt = 0L
             }
-            key == Prefs.HYBRID_LETTERS || key == Prefs.SWIPE || key == Prefs.DWELL_MS -> {
+            key == Prefs.HYBRID_LETTERS || key == Prefs.SWIPE || key == Prefs.DWELL_MS || key == Prefs.SWIPE_ABBR -> {
                 readSettings()
                 gestureLayers.forEach { it.swipeEnabled = swipeOn }
             }

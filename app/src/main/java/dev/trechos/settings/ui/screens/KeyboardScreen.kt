@@ -95,6 +95,12 @@ fun KeyboardScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier =
                 "Deslize pelas letras; passe pelo espaço sem levantar o dedo para emendar a próxima palavra.",
                 checked = state.swipe, onChange = state::updateSwipe
             )
+            SwitchRow(
+                PhIcons.Regular.HandSwipeRight, "Swipe abreviado",
+                "Pode pular as vogais: deslize \"prcs\" para preciso, \"qnd\" para quando, \"vc\" para você. " +
+                    "A palavra inteira continua funcionando.",
+                checked = state.swipeAbbr, onChange = state::updateSwipeAbbr
+            )
             SliderRow(
                 icon = PhIcons.Regular.Timer,
                 title = "Pausa que escolhe (modo Traço)",

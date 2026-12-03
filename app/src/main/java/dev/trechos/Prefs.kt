@@ -24,6 +24,9 @@ object Prefs {
     /** Swipe de palavras no QWERTY ligado. */
     const val SWIPE = "swipe"
 
+    /** Swipe abreviado: aceita o esqueleto da palavra ("prcs" → preciso) e abreviações de chat. */
+    const val SWIPE_ABBR = "swipe_abreviado"
+
     /** Modo Fluxo: tempo parado sobre uma célula para escrever o token (ms). */
     const val DWELL_MS = "fluxo_permanencia"
 

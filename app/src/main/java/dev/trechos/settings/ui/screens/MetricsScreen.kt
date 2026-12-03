@@ -66,8 +66,8 @@ fun MetricsScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier = 
     var confirm by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     val rows = remember(period, reload, state.resumeTick) { state.metrics(period) }
-    // a evolução olha todos os dias (mostra os últimos 14), qualquer que seja o período
-    val days = remember(reload, state.resumeTick) { state.daily(2) }
+    // a curva olha todo o histórico, qualquer que seja o período
+    val curves = remember(reload, state.resumeTick) { state.curves() }
 
     ScreenComponent(modifier) {
         Header("Métricas")
@@ -118,17 +118,16 @@ fun MetricsScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier = 
                     )
                 }
 
-                val byMode = days.groupBy { it.mode }.filterValues { l -> l.count { it.activeMs >= MIN_DAY_MS } >= 2 }
-                if (byMode.isNotEmpty()) {
-                    SectionTitle("Evolução por dia")
+                if (curves.isNotEmpty()) {
+                    SectionTitle("Curva de aprendizado")
                     Text(
-                        "Cada barra é um dia (ppm). É aqui que dá para ver se um modo novo, como os glifos, " +
-                            "fica mais rápido com o treino.",
+                        "Cada barra são 100 palavras escritas naquele modo, em ordem. Compara modos com " +
+                            "tempos de treino diferentes: o que importa é se a barra sobe e até onde.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = Spacing.mdLg, vertical = Spacing.xs)
                     )
-                    for ((mode, list) in byMode) DailyCard(MODE_NAMES[mode] ?: mode, list.filter { it.activeMs >= MIN_DAY_MS }.takeLast(14))
+                    for ((mode, c) in curves) CurveCard(MODE_NAMES[mode] ?: mode, c)
                 }
 
                 SectionTitle("Velocidade por modo")
@@ -219,9 +218,6 @@ private fun SourceRow(name: String, share: Double, detail: String) {
     }
 }
 
-/** Dias com menos que isso de digitação ativa ficam de fora da evolução (pouco dado). */
-private const val MIN_DAY_MS = 30_000L
-
 private fun ppm(chars: Int, ms: Long) = if (ms > 0) (chars / 5.0) / (ms / 60_000.0) else 0.0
 
 /** Barras horizontais: ppm de cada modo, do mais rápido para o mais lento. */
@@ -276,11 +272,10 @@ private fun StatCard(big: String, title: String, detail: String) {
     }
 }
 
-/** Barras verticais finas: ppm de cada dia de um modo, com o primeiro e o último dia escritos. */
+/** Barras verticais finas: ppm a cada 100 palavras de um modo (últimos 40 pontos). */
 @Composable
-private fun DailyCard(name: String, days: List<Telemetry.Day>) {
-    val values = days.map { ppm(it.chars, it.activeMs) }
-    val max = values.maxOrNull()?.coerceAtLeast(1.0) ?: return
+private fun CurveCard(name: String, curve: Telemetry.Curve) {
+    val blocks = curve.blocks.takeLast(40)
     val barColor = MaterialTheme.colorScheme.primary
     val axis = MaterialTheme.colorScheme.outlineVariant
     Column(
@@ -289,28 +284,38 @@ private fun DailyCard(name: String, days: List<Telemetry.Day>) {
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f))
-            val delta = values.last() - values.first()
             Text(
-                (if (delta >= 0) "+" else "") + "${fmt(delta)} ppm desde ${days.first().day.substring(8)}/${days.first().day.substring(5, 7)}",
+                "${curve.blocks.size * Telemetry.BLOCK_WORDS + curve.wordsInProgress} palavras",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        if (blocks.isEmpty()) {
+            Text(
+                "Faltam ${Telemetry.BLOCK_WORDS - curve.wordsInProgress} palavras para o primeiro ponto.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            return@Column
+        }
+        val max = blocks.maxOf { it.ppm }.coerceAtLeast(1.0)
         Spacer(Modifier.height(Spacing.sm))
         Canvas(Modifier.fillMaxWidth().height(64.dp)) {
-            val n = values.size
-            val slot = size.width / n
+            val slot = size.width / maxOf(blocks.size, 8)
             val barW = (slot - 2.dp.toPx()).coerceAtMost(14.dp.toPx())
             drawLine(axis, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
-            values.forEachIndexed { i, v ->
-                val h = (size.height * (v / max)).toFloat().coerceAtLeast(2.dp.toPx())
+            blocks.forEachIndexed { i, b ->
+                val h = (size.height * (b.ppm / max)).toFloat().coerceAtLeast(2.dp.toPx())
                 val x = slot * i + (slot - barW) / 2
                 drawRoundRect(barColor, topLeft = Offset(x, size.height - h), size = Size(barW, h), cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()))
             }
         }
-        Row {
-            Text("${fmt(values.first())} ppm", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-            Text("hoje/último: ${fmt(values.last())} ppm", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        val first = blocks.first()
+        val last = blocks.last()
+        Text(
+            "primeiro: ${fmt(first.ppm)} ppm, ${fmt(first.correctionPct)}% corr. · último: ${fmt(last.ppm)} ppm, ${fmt(last.correctionPct)}% corr.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

@@ -47,6 +47,10 @@ class SettingsState(private val context: Context) {
 
     fun updateHybridLetters(v: Int) { hybridLetters = v; prefs.edit().putInt(Prefs.HYBRID_LETTERS, v).apply() }
 
+    var swipeAbbr by mutableStateOf(prefs.getBoolean(Prefs.SWIPE_ABBR, true))
+        private set
+    fun updateSwipeAbbr(v: Boolean) { swipeAbbr = v; prefs.edit().putBoolean(Prefs.SWIPE_ABBR, v).apply() }
+
     var swipe by mutableStateOf(prefs.getBoolean(Prefs.SWIPE, true))
         private set
     fun updateSwipe(v: Boolean) { swipe = v; prefs.edit().putBoolean(Prefs.SWIPE, v).apply() }
@@ -139,10 +143,10 @@ class SettingsState(private val context: Context) {
             else java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.time)
     }
 
-    /** Evolução por dia (letras, tempo ativo, correções) por modo. */
-    fun daily(period: Int): List<Telemetry.Day> = try {
-        Telemetry(context).use { it.daily(sinceDay(period)) }
-    } catch (_: Exception) { emptyList() }
+    /** Curva de aprendizado de cada modo (velocidade a cada 100 palavras). */
+    fun curves(): Map<String, Telemetry.Curve> = try {
+        Telemetry(context).use { it.curves() }
+    } catch (_: Exception) { emptyMap() }
 
     /** Resumo legível das métricas (sem nenhum texto digitado), para compartilhar. */
     fun metricsSummary(period: Int): String {
@@ -162,6 +166,11 @@ class SettingsState(private val context: Context) {
         if (glyphs > 0) {
             val wrong = rows.filter { it.source == Telemetry.GLYPH_ALT || it.source == Telemetry.GLYPH_UNDO }.sumOf { it.count }
             sb.append("• Glifos: %d desenhados, %.0f%% lidos certo\n".format(java.util.Locale("pt", "BR"), glyphs, 100.0 * (glyphs - wrong).coerceAtLeast(0) / glyphs))
+        }
+        val curves = curves()
+        for ((mode, c) in curves) if (c.blocks.size >= 2) {
+            sb.append("• Curva de ${names[mode] ?: mode} (a cada 100 palavras): " +
+                c.blocks.takeLast(12).joinToString(" → ") { "%.0f".format(it.ppm) } + " ppm\n")
         }
         sb.append("(ppm = palavras por minuto, contando 5 letras por palavra; nenhum texto digitado é incluído)")
         return sb.toString()

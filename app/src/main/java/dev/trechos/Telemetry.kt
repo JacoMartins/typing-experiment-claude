@@ -48,21 +48,34 @@ class Telemetry(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 1) 
         return out
     }
 
-    /** Por dia e modo: letras escritas, tempo ativo e correções (para a curva de aprendizado). */
-    data class Day(val day: String, val mode: String, val chars: Int, val activeMs: Long, val corrections: Int)
+    /**
+     * Curva de aprendizado: para cada modo, a velocidade e as correções a cada [BLOCK_WORDS]
+     * palavras escritas nele (5 letras = 1 palavra), na ordem em que foram escritas.
+     * Assim dá para comparar modos com tempos de treino diferentes: o que importa é a inclinação.
+     */
+    data class Block(val ppm: Double, val correctionPct: Double)
+    class Curve(val blocks: List<Block>, val wordsInProgress: Int)
 
-    fun daily(sinceDay: String): List<Day> {
-        val out = ArrayList<Day>()
-        readableDatabase.rawQuery(
-            "SELECT day, mode, SUM(CASE WHEN chars > 0 THEN chars ELSE 0 END), " +
-                "SUM(CASE WHEN gap >= 0 THEN gap ELSE 0 END), " +
-                "SUM(CASE WHEN source IN ('$BACKSPACE', '$GLYPH_UNDO', '$GLYPH_ALT') THEN 1 ELSE 0 END) " +
-                "FROM ev WHERE day >= ? GROUP BY day, mode ORDER BY day",
-            arrayOf(sinceDay)
-        ).use { c ->
-            while (c.moveToNext()) out.add(Day(c.getString(0), c.getString(1), c.getInt(2), c.getLong(3), c.getInt(4)))
+    fun curves(): Map<String, Curve> {
+        class Acc { var chars = 0; var ms = 0L; var corr = 0; val blocks = ArrayList<Block>() }
+        val accs = LinkedHashMap<String, Acc>()
+        readableDatabase.rawQuery("SELECT mode, source, chars, gap FROM ev ORDER BY ts", null).use { c ->
+            while (c.moveToNext()) {
+                val a = accs.getOrPut(c.getString(0)) { Acc() }
+                val source = c.getString(1)
+                val chars = c.getInt(2)
+                val gap = c.getLong(3)
+                if (chars > 0) a.chars += chars
+                if (gap >= 0) a.ms += gap
+                if (source == BACKSPACE || source == GLYPH_UNDO || source == GLYPH_ALT) a.corr++
+                if (a.chars >= BLOCK_WORDS * 5) {
+                    val ppm = if (a.ms > 0) (a.chars / 5.0) / (a.ms / 60_000.0) else 0.0
+                    a.blocks.add(Block(ppm, 100.0 * a.corr / a.chars))
+                    a.chars = 0; a.ms = 0; a.corr = 0
+                }
+            }
         }
-        return out
+        return accs.mapValues { (_, a) -> Curve(a.blocks, a.chars / 5) }
     }
 
     /** Todas as ações em CSV (para analisar numa planilha). */
@@ -94,5 +107,8 @@ class Telemetry(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 1) 
 
         /** Intervalos maiores que isto são pausa (parou de digitar), não tempo de decisão. */
         const val PAUSE_MS = 8_000L
+
+        /** Tamanho de cada ponto da curva de aprendizado, em palavras. */
+        const val BLOCK_WORDS = 100
     }
 }

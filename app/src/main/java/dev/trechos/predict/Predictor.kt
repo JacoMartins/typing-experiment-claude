@@ -350,8 +350,21 @@ class Predictor(val language: String = "pt") {
 
     // ------------------------------------------------------- gesto (swipe de palavras)
 
-    /** Palavras indexadas por (primeira letra, última letra) sem acento, para o decodificador de gestos. */
-    private var byEnds: Map<String, List<String>> = emptyMap()
+    /**
+     * Caminho de uma palavra para o decodificador de gestos: as letras que o dedo percorre.
+     * [abbr] = forma abreviada (o "esqueleto": primeira letra + consoantes, ou abreviação de chat).
+     */
+    private class GestureEntry(val word: String, val letters: String, val abbr: Boolean)
+
+    /** Caminhos indexados por (primeira letra, última letra) do traço, para o decodificador de gestos. */
+    private var byEnds: Map<String, List<GestureEntry>> = emptyMap()
+
+    /**
+     * Swipe abreviado: além da palavra inteira, aceita o esqueleto dela ("prcs" → preciso,
+     * "cmptdr" → computador) e abreviações comuns de chat ("vc", "pq", "tbm"). O modelo de
+     * linguagem decide entre as palavras que têm o mesmo esqueleto.
+     */
+    @Volatile var abbreviations = true
 
     /**
      * Decodifica um gesto de palavra (swipe), no estilo SHARK/ShapeWriter (Zhai & Kristensson):
@@ -381,8 +394,10 @@ class Predictor(val language: String = "pt") {
 
         val scored = ArrayList<Pair<String, Double>>()
         for (a in starts) for (b in ends) {
-            for (w in byEnds["$a$b"] ?: continue) {
-                val letters = strip(w)
+            for (e in byEnds["$a$b"] ?: continue) {
+                if (e.abbr && !abbreviations) continue
+                val w = e.word
+                val letters = e.letters
                 val tpl = ArrayList<FloatArray>(letters.length)
                 var ok = true
                 for (ch in letters) {
@@ -399,11 +414,13 @@ class Predictor(val language: String = "pt") {
                 for (i in 0 until GESTURE_POINTS) d += hypot(t[i][0] - user[i][0], t[i][1] - user[i][1])
                 val dist = d / GESTURE_POINTS / keyW
                 val prior = lm[w] ?: (0.3f * (freq[w] ?: 0f) / totalFreq)
-                val score = -(dist * dist) / (2 * GESTURE_SIGMA * GESTURE_SIGMA) + GESTURE_LM_WEIGHT * ln(prior.toDouble() + 1e-12)
+                val score = -(dist * dist) / (2 * GESTURE_SIGMA * GESTURE_SIGMA) + GESTURE_LM_WEIGHT * ln(prior.toDouble() + 1e-12) -
+                    (if (e.abbr) ABBR_PENALTY else 0.0)
                 scored.add(w to score)
             }
         }
-        return scored.sortedByDescending { it.second }.take(n).map { it.first }
+        // a mesma palavra pode vir pelo caminho inteiro e pelo abreviado: fica a melhor leitura
+        return scored.sortedByDescending { it.second }.map { it.first }.distinct().take(n)
     }
 
     private fun pathLength(p: List<FloatArray>): Float {
@@ -645,14 +662,29 @@ class Predictor(val language: String = "pt") {
         strippedKeys = Array(keyed.size) { keyed[it].first }
         byStripped = Array(keyed.size) { keyed[it].second }
         topWords = freq.entries.sortedByDescending { it.value }.take(TOP_WORDS).map { it.key }
-        val ends = HashMap<String, ArrayList<String>>()
+        val ends = HashMap<String, ArrayList<GestureEntry>>()
+        fun add(e: GestureEntry) = ends.getOrPut("${e.letters.first()}${e.letters.last()}") { ArrayList() }.add(e)
         for (w in freq.keys) {
             val st = strip(w)
             if (st.isEmpty() || !st.all { it in 'a'..'z' }) continue
-            ends.getOrPut("${st.first()}${st.last()}") { ArrayList() }.add(w)
+            add(GestureEntry(w, st, false))
+            val sk = skeleton(st)
+            if (st.length >= 4 && sk.length >= 2 && sk != st) add(GestureEntry(w, sk, true))
         }
+        for ((ab, w) in CHAT_ABBREVIATIONS[language] ?: emptyMap()) if (freq.containsKey(w)) add(GestureEntry(w, ab, true))
         byEnds = ends
         dirty = false
+    }
+
+    /** Primeira letra + consoantes do resto, sem letras repetidas seguidas ("preciso" → "prcs"). */
+    private fun skeleton(st: String): String {
+        val sb = StringBuilder().append(st[0])
+        for (i in 1 until st.length) {
+            val c = st[i]
+            if (c in "aeiou") continue
+            if (sb.last() != c) sb.append(c)
+        }
+        return sb.toString()
     }
 
     private fun lowerBound(arr: Array<String>, key: String): Int {
@@ -691,6 +723,26 @@ class Predictor(val language: String = "pt") {
         /** Tolerância do gesto (em larguras de tecla) e peso do modelo de linguagem na decisão. */
         private const val GESTURE_SIGMA = 0.42f
         private const val GESTURE_LM_WEIGHT = 0.55
+        /** Custo de ler um traço como abreviação (a palavra desenhada inteira vem antes, se bater). */
+        private const val ABBR_PENALTY = 1.0
+
+        /** Abreviações de chat que o esqueleto não cobre (ou cobre mal). */
+        private val CHAT_ABBREVIATIONS = mapOf(
+            "pt" to mapOf(
+                "vc" to "você", "vcs" to "vocês", "pq" to "porque", "tb" to "também", "tbm" to "também",
+                "hj" to "hoje", "blz" to "beleza", "msg" to "mensagem", "qnd" to "quando", "qdo" to "quando",
+                "cmg" to "comigo", "ctz" to "certeza", "td" to "tudo", "tds" to "todos", "mt" to "muito",
+                "mto" to "muito", "nd" to "nada", "ngm" to "ninguém", "agr" to "agora", "dps" to "depois",
+                "qq" to "qualquer", "obg" to "obrigado", "vdd" to "verdade", "cd" to "cadê", "fzr" to "fazer",
+            ),
+            "en" to mapOf(
+                "ur" to "your", "pls" to "please", "plz" to "please", "thx" to "thanks", "bc" to "because",
+                "tmrw" to "tomorrow", "msg" to "message", "ppl" to "people", "abt" to "about",
+            ),
+            "es" to mapOf(
+                "xq" to "porque", "pq" to "porque", "tb" to "también", "msj" to "mensaje",
+            ),
+        )
         /** Probabilidade mínima para oferecer uma palavra longa inteira como token. */
         private const val WHOLE_WORD_MIN_P = 0.3f
         /** Uma correção precisa ser ~12x mais comum que a palavra exata para vir antes dela. */
