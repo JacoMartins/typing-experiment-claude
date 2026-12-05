@@ -35,7 +35,7 @@ fun ButtonComponent(
             .angularBorder(
                 light = AngularLight.Button,
                 alpha = if (isDark) 0.6f else 0.75f,
-                sideAlpha = 0.4f
+                sideAlpha = 0.75f
             ) // ring on the outer bounds...
     ) {
         // Material enforces a 48dp touch target, which adds invisible space around a 40dp button
