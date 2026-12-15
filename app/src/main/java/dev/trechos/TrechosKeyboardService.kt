@@ -752,14 +752,16 @@ class TrechosKeyboardService : InputMethodService() {
         fingerY = loc[1] + cell.height / 2f
         val before = textBefore()
         learnChoice(before, s)
-        // palavra acentuada digitada sem acento: corrige o começo junto ("informaca" + "o" -> "informação")
+        // começo corrigido junto: acento ("informaca" + "o" -> "informação") ou tecla vizinha
+        // errada ("intinac" + "ão" -> "intimação")
         val fix = pieceFixes[s.lowercase()]
         var fixedFrom: Pair<String, String>? = null
         if (fix != null) {
             var i = before.length
             while (i > 0 && before[i - 1].isLetter()) i--
             val typed = before.substring(i)
-            if (typed.isNotEmpty() && Predictor.strip(typed.lowercase()) == Predictor.strip(fix)) {
+            // mesmo tamanho: acento que faltou ou tecla vizinha errada (o começo é reescrito)
+            if (typed.isNotEmpty() && typed.length == fix.length) {
                 val fixed = when {
                     typed.length >= 2 && typed.all { it.isUpperCase() } -> fix.uppercase()
                     typed[0].isUpperCase() -> fix.replaceFirstChar { it.uppercaseChar() }

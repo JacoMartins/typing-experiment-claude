@@ -305,6 +305,31 @@ class Predictor(val language: String = "pt") {
         return merged
     }
 
+    /**
+     * Palavras (com frequência) cujo começo tem o mesmo tamanho de [typed] e difere dele por
+     * uma tecla vizinha ou por duas letras invertidas: o erro de toque mais comum.
+     */
+    private fun sameLengthTypos(typed: String): Map<String, Float> {
+        rebuildIfDirty()
+        val variants = LinkedHashSet<String>()
+        for (i in typed.indices) {
+            NEIGHBORS[typed[i]]?.forEach { c -> variants.add(typed.substring(0, i) + c + typed.substring(i + 1)) }
+            if (i < typed.length - 1) variants.add(typed.substring(0, i) + typed[i + 1] + typed[i] + typed.substring(i + 2))
+        }
+        variants.remove(typed)
+        val out = HashMap<String, Float>()
+        for (v in variants) {
+            var i = lowerBound(strippedKeys, v)
+            var scanned = 0
+            while (i < strippedKeys.size && strippedKeys[i].startsWith(v) && scanned < FUZZY_SCAN) {
+                val w = byStripped[i]
+                out[w] = freq[w] ?: 0f
+                i++; scanned++
+            }
+        }
+        return out.filterValues { it > 0f }
+    }
+
     /** Palavras cujo começo está a 1 erro de digitação de [typed] (sem acento), das mais comuns. */
     private fun fuzzyCandidates(typed: String): List<String> {
         rebuildIfDirty()
@@ -585,8 +610,8 @@ class Predictor(val language: String = "pt") {
             out[piece] = (out[piece] ?: 0f) + p
             if (recordFixes && p > (bestP[piece] ?: 0f)) { bestP[piece] = p; bestCanon[piece] = canon }
         }
-        for ((w, p) in words) {
-            if (w.length < ctx.prefix.length) continue
+        fun addWord(w: String, p: Float) {
+            if (w.length < ctx.prefix.length) return
             val canon = w.substring(0, ctx.prefix.length)   // o começo como a palavra escreve
             val rest = w.substring(ctx.prefix.length)
             for (len in 1..minOf(MAX_PIECE, rest.length)) add(rest.substring(0, len), p, canon)
@@ -596,6 +621,26 @@ class Predictor(val language: String = "pt") {
             if (rest.isNotEmpty() && rest.length <= MAX_WHOLE) add("$rest ", p, canon)
             // Palavra longa inteira, só quando o modelo está confiante nela.
             if (rest.length > MAX_WHOLE && p >= WHOLE_WORD_MIN_P) add("$rest ", p, canon)
+        }
+        for ((w, p) in words) addWord(w, p)
+        // Tecla errada: palavras cujo começo está a uma tecla vizinha (ou duas letras invertidas)
+        // do que foi digitado também dão tokens, com peso menor. Escolher um deles corrige o
+        // começo junto ("intinac" + "ão" -> "intimação"), e o apagar logo depois desfaz.
+        if (recordFixes && ctx.prefix.length >= 3) {
+            val exactSum = words.keys.sumOf { (freq[it] ?: 0f).toDouble() }.toFloat()
+            val typos = sameLengthTypos(strip(ctx.prefix.lowercase())).filterKeys { it !in words }
+            val typoSum = typos.values.sum()
+            val st = strip(ctx.prefix.lowercase())
+            val typedUnknown = strippedKeys.getOrNull(lowerBound(strippedKeys, st)) != st &&
+                docEntries.none { it.stripped == st } && ctx.cache.keys.none { strip(it) == st }
+            for ((w, f) in typos) {
+                val q = TYPO_PENALTY * f / maxOf(exactSum + typoSum, 1e-9f)
+                addWord(w, q)
+                // a palavra já está inteira, só com a tecla errada ("porqie"): o espaço a corrige
+                // Só quando o que foi digitado não é palavra conhecida nem está no documento
+                // (nomes e termos do texto não viram outra coisa).
+                if (w.length == ctx.prefix.length && typedUnknown) add(" ", q, w)
+            }
         }
         // O prefixo já é uma palavra completa (mesmo sem acento: "nao" = "não"): o espaço vira
         // um token, sozinho ("␣") ou já puxando o começo da próxima palavra ("␣de", "␣a").
@@ -748,6 +793,8 @@ class Predictor(val language: String = "pt") {
         /** Uma correção precisa ser ~12x mais comum que a palavra exata para vir antes dela. */
         private const val FUZZY_PENALTY = 0.08f
         private const val FUZZY_SCAN = 400
+        /** Peso dos tokens que vêm de uma tecla errada, perto dos tokens do que foi digitado. */
+        private const val TYPO_PENALTY = 0.12f
 
         /** Vizinhas de cada letra no QWERTY (erros de digitação mais comuns). */
         private val NEIGHBORS: Map<Char, String> = run {
