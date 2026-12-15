@@ -427,8 +427,8 @@ class TrechosKeyboardService : InputMethodService() {
             // "this@..." porque dentro do apply "layoutMode" seria o getLayoutMode() da View
             if (this@TrechosKeyboardService.layoutMode == Prefs.LAYOUT_NORMAL) {
                 // painel com os cantos de cima arredondados, como uma folha que sobe da base
-                // aro de luz no topo que some descendo pelas laterais
-                background = RimDrawable(BG, RIM_TOP, Color.TRANSPARENT, hairline().toFloat(),
+                // aro de luz: forte no topo, some descendo pelas laterais, brilho menor embaixo
+                background = RimDrawable(BG, RIM_TOP, RIM_BOTTOM, hairline().toFloat(),
                     topRadius = dp(24).toFloat(), bottomRadius = 0f, fade = dp(56).toFloat())
             } else {
                 setBackgroundColor(BG)
@@ -496,7 +496,7 @@ class TrechosKeyboardService : InputMethodService() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = RimDrawable(BG, RIM_TOP, RIM_BOTTOM, hairline().toFloat(),
-                topRadius = dp(18).toFloat(), bottomRadius = dp(18).toFloat(), fade = dp(160).toFloat())
+                topRadius = dp(18).toFloat(), bottomRadius = dp(18).toFloat(), fade = dp(56).toFloat())
             clipToOutline = true
             elevation = dp(8).toFloat()
             layoutParams = FrameLayout.LayoutParams(boardWidth(), FrameLayout.LayoutParams.WRAP_CONTENT)

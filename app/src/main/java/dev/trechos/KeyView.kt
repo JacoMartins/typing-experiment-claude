@@ -116,8 +116,8 @@ class KeyView(context: Context) : View(context) {
             borderPaint.strokeWidth = borderPx
             if (rimShaderH != rect.height()) {
                 rimShaderH = rect.height()
-                borderPaint.shader = android.graphics.LinearGradient(0f, rect.top, 0f, rect.bottom,
-                    borderColor, borderBottom, android.graphics.Shader.TileMode.CLAMP)
+                // luz de cima (metade de cima) e um brilho menor na base
+                borderPaint.shader = RimDrawable.rimShader(rect.top, rect.bottom, rect.height() * 0.45f, borderColor, borderBottom)
             }
             val half = borderPx / 2f
             edgeRect.set(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)

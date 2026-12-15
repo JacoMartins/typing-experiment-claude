@@ -35,7 +35,7 @@ data class KeyboardTheme(
     val fg: Int,
     val hintFg: Int,
     val divider: Int,
-    /** Aro de luz das teclas e do painel: mais claro em cima, quase some embaixo. */
+    /** Aro de luz das teclas e do painel: forte em cima, some no meio, brilho menor embaixo. */
     val rimTop: Int,
     val rimBottom: Int,
 ) {
@@ -52,7 +52,7 @@ data class KeyboardTheme(
             primary = c("#3D5AFE"), primaryPressed = c("#3049D8"),
             armed = c("#1C2547"),
             accent = c("#8C9EFF"), fg = c("#FFFFFF"), hintFg = c("#A3A6AA"), divider = c("#2A2D30"),
-            rimTop = c("#38FFFFFF"), rimBottom = c("#08FFFFFF"),
+            rimTop = c("#40FFFFFF"), rimBottom = c("#17FFFFFF"),
         )
 
         val GRAFITE = KeyboardTheme(
@@ -65,7 +65,7 @@ data class KeyboardTheme(
             primary = c("#0A84FF"), primaryPressed = c("#3D9BFF"),
             armed = c("#33415A"),
             accent = c("#7FB6FF"), fg = c("#F2F2F4"), hintFg = c("#B8B8BE"), divider = c("#48484B"),
-            rimTop = c("#40FFFFFF"), rimBottom = c("#0AFFFFFF"),
+            rimTop = c("#4DFFFFFF"), rimBottom = c("#1AFFFFFF"),
         )
 
         val CLARO = KeyboardTheme(
@@ -78,7 +78,7 @@ data class KeyboardTheme(
             primary = c("#3D5AFE"), primaryPressed = c("#3049D8"),
             armed = c("#C9D2FA"),
             accent = c("#304FFE"), fg = c("#17171A"), hintFg = c("#5C5C62"), divider = c("#B9BCC4"),
-            rimTop = c("#0A000000"), rimBottom = c("#2E000000"),
+            rimTop = c("#FFFFFFFF"), rimBottom = c("#66FFFFFF"),
         )
 
         val ALL = listOf(AMOLED, GRAFITE, CLARO)
