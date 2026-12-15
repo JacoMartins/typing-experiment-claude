@@ -423,7 +423,8 @@ class TrechosKeyboardService : InputMethodService() {
     override fun onCreateInputView(): View {
         column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            if (layoutMode == Prefs.LAYOUT_NORMAL) {
+            // "this@..." porque dentro do apply "layoutMode" seria o getLayoutMode() da View
+            if (this@TrechosKeyboardService.layoutMode == Prefs.LAYOUT_NORMAL) {
                 // painel com os cantos de cima arredondados, como uma folha que sobe da base
                 val r = dp(24).toFloat()
                 background = GradientDrawable().apply {
