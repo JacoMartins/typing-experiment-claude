@@ -427,9 +427,10 @@ class TrechosKeyboardService : InputMethodService() {
             // "this@..." porque dentro do apply "layoutMode" seria o getLayoutMode() da View
             if (this@TrechosKeyboardService.layoutMode == Prefs.LAYOUT_NORMAL) {
                 // painel com os cantos de cima arredondados, como uma folha que sobe da base
-                // aro de luz: forte no topo, some descendo pelas laterais, brilho menor embaixo
-                background = RimDrawable(BG, RIM_TOP, RIM_BOTTOM, hairline().toFloat(),
-                    topRadius = dp(24).toFloat(), bottomRadius = 0f, fade = dp(56).toFloat())
+                // aro de luz: forte no topo e some logo nas laterais; a base encosta na tela,
+                // então fica sem brilho (senão aparece uma linha embaixo da última fileira)
+                background = RimDrawable(BG, RIM_TOP, Color.TRANSPARENT, hairline().toFloat(),
+                    topRadius = dp(24).toFloat(), bottomRadius = 0f, fade = dp(36).toFloat())
             } else {
                 setBackgroundColor(BG)
             }

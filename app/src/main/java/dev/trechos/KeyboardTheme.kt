@@ -52,7 +52,7 @@ data class KeyboardTheme(
             primary = c("#3D5AFE"), primaryPressed = c("#3049D8"),
             armed = c("#1C2547"),
             accent = c("#8C9EFF"), fg = c("#FFFFFF"), hintFg = c("#A3A6AA"), divider = c("#2A2D30"),
-            rimTop = c("#40FFFFFF"), rimBottom = c("#17FFFFFF"),
+            rimTop = c("#30FFFFFF"), rimBottom = c("#10FFFFFF"),
         )
 
         val GRAFITE = KeyboardTheme(
@@ -65,7 +65,7 @@ data class KeyboardTheme(
             primary = c("#0A84FF"), primaryPressed = c("#3D9BFF"),
             armed = c("#33415A"),
             accent = c("#7FB6FF"), fg = c("#F2F2F4"), hintFg = c("#B8B8BE"), divider = c("#48484B"),
-            rimTop = c("#4DFFFFFF"), rimBottom = c("#1AFFFFFF"),
+            rimTop = c("#3AFFFFFF"), rimBottom = c("#12FFFFFF"),
         )
 
         val CLARO = KeyboardTheme(

@@ -117,7 +117,7 @@ class KeyView(context: Context) : View(context) {
             if (rimShaderH != rect.height()) {
                 rimShaderH = rect.height()
                 // luz de cima (metade de cima) e um brilho menor na base
-                borderPaint.shader = RimDrawable.rimShader(rect.top, rect.bottom, rect.height() * 0.45f, borderColor, borderBottom)
+                borderPaint.shader = RimDrawable.rimShader(rect.top, rect.bottom, rect.height() * 0.3f, borderColor, borderBottom)
             }
             val half = borderPx / 2f
             edgeRect.set(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)
