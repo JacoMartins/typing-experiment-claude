@@ -35,9 +35,11 @@ class KeyView(context: Context) : View(context) {
     var textSizePx: Float = 0f
     var bold = false
     var radiusPx: Float = 0f
-    /** Contorno fino da tecla (0 = sem contorno). */
+    /** Aro fino da tecla: cor no topo e embaixo (degradê). borderPx = 0: sem aro. */
     var borderColor: Int = 0
+    var borderBottom: Int = 0
     var borderPx: Float = 0f
+    private var rimShaderH = -1f
     var iconSizePx: Int = 0
 
     /** Recuo do desenho em relação à área de toque. */
@@ -111,8 +113,12 @@ class KeyView(context: Context) : View(context) {
         if (bgPaint.color != 0 && borderPx > 0f && borderColor != 0) {
             // tecla com contorno fino: preenchimento + traço por dentro da borda
             canvas.drawRoundRect(rect, radiusPx, radiusPx, bgPaint)
-            borderPaint.color = borderColor
             borderPaint.strokeWidth = borderPx
+            if (rimShaderH != rect.height()) {
+                rimShaderH = rect.height()
+                borderPaint.shader = android.graphics.LinearGradient(0f, rect.top, 0f, rect.bottom,
+                    borderColor, borderBottom, android.graphics.Shader.TileMode.CLAMP)
+            }
             val half = borderPx / 2f
             edgeRect.set(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)
             canvas.drawRoundRect(edgeRect, radiusPx - half, radiusPx - half, borderPaint)
