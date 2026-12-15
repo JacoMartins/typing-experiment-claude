@@ -34,6 +34,7 @@ import icons.regular.ArrowsOut
 import icons.regular.ArrowsVertical
 import icons.regular.FrameCorners
 import icons.regular.HandTap
+import icons.regular.Palette
 import icons.regular.Rows
 import icons.regular.Vibrate
 import kotlin.math.roundToInt
@@ -58,6 +59,16 @@ fun KeyboardScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier =
                 valueLabel = "${(state.height * 100).roundToInt()}%",
                 onChange = { state.updateHeight((it * 20).roundToInt() / 20f) }   // passos de 5%
             )
+
+            SectionTitle("Tema")
+            for (t in dev.trechos.KeyboardTheme.ALL) {
+                val desc = when (t.id) {
+                    "amoled" -> "Preto puro com azul. Economiza bateria em telas AMOLED."
+                    "grafite" -> "Cinza escuro, com teclas mais claras."
+                    else -> "Fundo claro, para usar no sol."
+                }
+                OptionRow(PhIcons.Regular.Palette, t.name, desc, selected = state.theme == t.id) { state.updateTheme(t.id) }
+            }
 
             SectionTitle("Posição")
             OptionRow(PhIcons.Regular.Rows, "Normal", "Ocupa a largura toda da tela.",

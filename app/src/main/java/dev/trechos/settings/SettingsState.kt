@@ -47,6 +47,11 @@ class SettingsState(private val context: Context) {
 
     fun updateHybridLetters(v: Int) { hybridLetters = v; prefs.edit().putInt(Prefs.HYBRID_LETTERS, v).apply() }
 
+    /** Tema do teclado e deste app (KeyboardTheme.id). */
+    var theme by mutableStateOf(prefs.getString(Prefs.THEME, dev.trechos.KeyboardTheme.AMOLED.id) ?: dev.trechos.KeyboardTheme.AMOLED.id)
+        private set
+    fun updateTheme(v: String) { theme = v; prefs.edit().putString(Prefs.THEME, v).apply() }
+
     var swipeAbbr by mutableStateOf(prefs.getBoolean(Prefs.SWIPE_ABBR, true))
         private set
     fun updateSwipeAbbr(v: Boolean) { swipeAbbr = v; prefs.edit().putBoolean(Prefs.SWIPE_ABBR, v).apply() }

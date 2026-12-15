@@ -203,7 +203,19 @@ class TrechosKeyboardService : InputMethodService() {
     private var lastClipAt = 0L
     private var lastClipStamp = 0L
     private var chipUsed = true
+    /** O painel de emojis / prints / copiados está aberto no lugar das teclas. */
     private var clipOpen = false
+    private enum class PanelTab { EMOJI, PRINTS, COPIED }
+    private var panelTab = PanelTab.EMOJI
+    /** Categoria de emoji mostrada: -1 = recentes. */
+    private var emojiCategory = -1
+    private val tabViews = HashMap<PanelTab, TextView>()
+    private var trashButton: View? = null
+    /** Ao voltar da tela de permissão, reabre a aba de prints. */
+    private var reopenPrints = false
+    // prints: leitura e miniaturas em outra fila, para não atrasar a previsão
+    private val mediaWorker = Executors.newSingleThreadExecutor()
+    private val thumbs = android.util.LruCache<Long, android.graphics.Bitmap>(48)
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { onClipChanged() }
 
     // views
@@ -255,6 +267,7 @@ class TrechosKeyboardService : InputMethodService() {
         clipboard.removePrimaryClipChangedListener(clipListener)
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
         worker.shutdownNow()
+        mediaWorker.shutdownNow()
         sqliteStore?.close()
         telemetry?.close()
         super.onDestroy()
@@ -359,6 +372,7 @@ class TrechosKeyboardService : InputMethodService() {
         abbrOn = prefs.getBoolean(Prefs.SWIPE_ABBR, true)
         predictors.values.forEach { it.abbreviations = abbrOn }
         pauseMs = prefs.getInt(Prefs.DWELL_MS, 220).coerceIn(100, 600).toLong()
+        applyTheme(KeyboardTheme.byId(prefs.getString(Prefs.THEME, null)))
         languages = (prefs.getString(Prefs.LANGUAGES, "pt,en") ?: "pt,en")
             .split(',').filter { it in LANGUAGE_FILES }.ifEmpty { listOf("pt") }
         val saved = prefs.getString(Prefs.LANGUAGE, languages.first()) ?: languages.first()
@@ -409,10 +423,20 @@ class TrechosKeyboardService : InputMethodService() {
     override fun onCreateInputView(): View {
         column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(BG)
-            setPadding(dp(4), 0, dp(4), dp(8))
+            if (layoutMode == Prefs.LAYOUT_NORMAL) {
+                // painel com os cantos de cima arredondados, como uma folha que sobe da base
+                val r = dp(24).toFloat()
+                background = GradientDrawable().apply {
+                    setColor(BG)
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                }
+            } else {
+                setBackgroundColor(BG)
+            }
+            setPadding(dp(4), dp(4), dp(4), dp(8))
         }
-        val barFrame = FrameLayout(this).apply { setBackgroundColor(BAR_BG) }
+        // sem fundo próprio: a barra é da mesma cor do painel (e não cobre os cantos arredondados)
+        val barFrame = FrameLayout(this)
         barNormal = buildBar()
         barClip = buildClipBar()
         barFrame.addView(barNormal, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(BAR_H)))
@@ -557,6 +581,10 @@ class TrechosKeyboardService : InputMethodService() {
         documentWords = emptyMap()
         refreshCount = 0   // força reler o documento do novo campo no próximo refresh
         if (clipOpen) closeClipboard() else { hideOverlay(); buildBody() }
+        if (reopenPrints) {
+            reopenPrints = false
+            if (hasMediaPermission()) { panelTab = PanelTab.PRINTS; openClipboard() }
+        }
         refresh()
     }
 
@@ -1969,15 +1997,18 @@ class TrechosKeyboardService : InputMethodService() {
 
     private fun buildBar(): LinearLayout {
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        // botão que abre a área de transferência
-        bar.addView(kv(bg = 0, iconRes = R.drawable.ic_clipboard) { openClipboard() },
+        // botão que abre o painel de emojis, prints e copiados
+        bar.addView(kv(bg = 0, iconRes = R.drawable.ic_smiley) { openClipboard() },
             LinearLayout.LayoutParams(dp(52), dp(BAR_H - 6)).apply { setMargins(dp(4), dp(3), 0, dp(3)) })
 
         val center = FrameLayout(this)
         suggestionsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         wordViews.clear()
         repeat(3) { i ->
-            val w = kv(bg = 0, sp = 18f) { pickWord(i) }
+            // fio fino entre as sugestões, como nos teclados do iOS
+            if (i > 0) suggestionsRow.addView(View(this).apply { setBackgroundColor(DIVIDER) },
+                LinearLayout.LayoutParams(dp(1), dp(20)).apply { gravity = Gravity.CENTER_VERTICAL })
+            val w = kv(bg = 0, sp = 17f) { pickWord(i) }
             wordViews.add(w)
             suggestionsRow.addView(w, LinearLayout.LayoutParams(0, dp(BAR_H - 8), 1f).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) })
         }
@@ -2009,23 +2040,42 @@ class TrechosKeyboardService : InputMethodService() {
         return bar
     }
 
+    /** Barra do painel: voltar ao teclado, abas (Emojis, Prints, Copiados) e a lixeira dos copiados. */
     private fun buildClipBar(): LinearLayout {
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         bar.addView(kv(bg = 0, iconRes = R.drawable.ic_keyboard) { closeClipboard() },
             LinearLayout.LayoutParams(dp(52), dp(BAR_H - 6)).apply { setMargins(dp(4), dp(3), 0, dp(3)) })
-        bar.addView(View(this).apply { setBackgroundColor(DIVIDER) },
-            LinearLayout.LayoutParams(dp(1), dp(22)).apply { setMargins(dp(6), 0, dp(14), 0) })
-        bar.addView(TextView(this).apply {
-            text = "Área de transferência"
-            setTextColor(FG)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        // lixeira: apaga tudo o que não está fixado
-        bar.addView(kv(bg = 0, iconRes = R.drawable.ic_delete) {
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        tabViews.clear()
+        for ((tab, label) in listOf(PanelTab.EMOJI to "Emojis", PanelTab.PRINTS to "Prints", PanelTab.COPIED to "Copiados")) {
+            val t = TextView(this).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                gravity = Gravity.CENTER
+                setPadding(dp(14), 0, dp(14), 0)
+                setOnClickListener { v -> tap(v); panelTab = tab; showClipPanel(animated = true) }
+            }
+            tabViews[tab] = t
+            tabs.addView(t, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)).apply { setMargins(dp(3), 0, dp(3), 0) })
+        }
+        bar.addView(tabs, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        // lixeira: apaga tudo o que não está fixado (só na aba Copiados)
+        val trash = kv(bg = 0, iconRes = R.drawable.ic_delete) {
             clipStore.clearUnpinned()
             showClipPanel()
-        }, LinearLayout.LayoutParams(dp(52), dp(BAR_H - 6)).apply { setMargins(0, dp(3), dp(4), dp(3)) })
+        }
+        trashButton = trash
+        bar.addView(trash, LinearLayout.LayoutParams(dp(52), dp(BAR_H - 6)).apply { setMargins(0, dp(3), dp(4), dp(3)) })
         return bar
+    }
+
+    private fun updateTabs() {
+        for ((tab, v) in tabViews) {
+            val on = tab == panelTab
+            v.setTextColor(if (on) Color.WHITE else HINT_FG)
+            v.background = if (on) rounded(ACCENT_BG, dp(17).toFloat()) else null
+        }
+        trashButton?.visibility = if (panelTab == PanelTab.COPIED) View.VISIBLE else View.INVISIBLE
     }
 
     /** Mostra o chip "Colar" (se houver algo recém-copiado) ou as palavras sugeridas. */
@@ -2122,10 +2172,259 @@ class TrechosKeyboardService : InputMethodService() {
 
     private fun showClipPanel(animated: Boolean = false) {
         if (!clipOpen) return
-        clipStore.prune()
+        updateTabs()
         // mantém a altura do teclado para nada pular na tela
         val h = if (body.height > 0) body.height else dp(300)
         body.removeAllViews()
+        val panel = when (panelTab) {
+            PanelTab.EMOJI -> emojiPanel()
+            PanelTab.PRINTS -> printsPanel(h)
+            PanelTab.COPIED -> copiedPanel(h)
+        }
+        body.addView(panel, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, h))
+        if (animated) animateIn(panel, dy = dp(16).toFloat(), duration = 200)
+    }
+
+    // ------------------------------------------------ emojis
+
+    private fun recentEmojis(): List<String> =
+        (prefs.getString(Prefs.RECENT_EMOJIS, "") ?: "").split(' ').filter { it.isNotEmpty() }
+
+    private fun typeEmoji(e: String) {
+        commit(e)
+        pieceStack.clear()
+        lastAutoSpace = false
+        val recent = (listOf(e) + recentEmojis().filter { it != e }).take(32)
+        prefs.edit().putString(Prefs.RECENT_EMOJIS, recent.joinToString(" ")).apply()
+    }
+
+    /** Grade de emojis da categoria escolhida e, embaixo, as categorias e o apagar. */
+    private fun emojiPanel(): View {
+        val recent = recentEmojis()
+        if (emojiCategory == -1 && recent.isEmpty()) emojiCategory = 0
+        val items = if (emojiCategory == -1) recent else Emojis.CATEGORIES[emojiCategory].items
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val grid = android.widget.GridView(this).apply {
+            numColumns = android.widget.GridView.AUTO_FIT
+            columnWidth = dp(46)
+            stretchMode = android.widget.GridView.STRETCH_COLUMN_WIDTH
+            isVerticalScrollBarEnabled = false
+            selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+            adapter = object : android.widget.BaseAdapter() {
+                override fun getCount() = items.size
+                override fun getItem(i: Int) = items[i]
+                override fun getItemId(i: Int) = i.toLong()
+                override fun getView(i: Int, convert: View?, parent: android.view.ViewGroup?): View {
+                    val tv = (convert as? TextView) ?: TextView(this@TrechosKeyboardService).apply {
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 27f)
+                        gravity = Gravity.CENTER
+                        layoutParams = android.widget.AbsListView.LayoutParams(android.widget.AbsListView.LayoutParams.MATCH_PARENT, dp(48))
+                        background = pressable(0, dp(12).toFloat())
+                    }
+                    tv.text = items[i]
+                    return tv
+                }
+            }
+            setOnItemClickListener { _, v, i, _ -> tap(v); typeEmoji(items[i]) }
+        }
+        col.addView(grid, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val cats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val icons = listOf(-1 to "🕘") + Emojis.CATEGORIES.mapIndexed { i, c -> i to c.icon }
+        for ((idx, icon) in icons) {
+            if (idx == -1 && recent.isEmpty()) continue
+            cats.addView(TextView(this).apply {
+                text = icon
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+                gravity = Gravity.CENTER
+                alpha = if (idx == emojiCategory) 1f else 0.5f
+                background = if (idx == emojiCategory) rounded(KEY_BG, dp(19).toFloat()) else null
+                setOnClickListener { v -> tap(v); emojiCategory = idx; showClipPanel() }
+            }, LinearLayout.LayoutParams(dp(42), dp(38)).apply { setMargins(dp(1), 0, dp(1), 0) })
+        }
+        bottom.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(cats)
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        bottom.addView(backspaceKey(), LinearLayout.LayoutParams(dp(64), dp(44)))
+        col.addView(bottom, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)))
+        return col
+    }
+
+    // ------------------------------------------------ prints
+
+    private class Shot(val id: Long, val uri: android.net.Uri, val mime: String)
+
+    private fun hasMediaPermission(): Boolean {
+        fun ok(p: String) = checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        return when {
+            Build.VERSION.SDK_INT >= 34 ->
+                ok(android.Manifest.permission.READ_MEDIA_IMAGES) || ok(android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            Build.VERSION.SDK_INT >= 33 -> ok(android.Manifest.permission.READ_MEDIA_IMAGES)
+            else -> ok(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    /** Os prints mais recentes do aparelho (pastas "Screenshots", de qualquer fabricante). */
+    private fun queryShots(): List<Shot> {
+        val out = ArrayList<Shot>()
+        val base = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val col = if (Build.VERSION.SDK_INT >= 29) android.provider.MediaStore.MediaColumns.RELATIVE_PATH
+            else @Suppress("DEPRECATION") android.provider.MediaStore.MediaColumns.DATA
+        val proj = arrayOf(android.provider.MediaStore.MediaColumns._ID, android.provider.MediaStore.MediaColumns.MIME_TYPE)
+        try {
+            contentResolver.query(base, proj, "$col LIKE ?", arrayOf("%Screenshot%"),
+                "${android.provider.MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
+                while (c.moveToNext() && out.size < 60) {
+                    val id = c.getLong(0)
+                    out.add(Shot(id, android.content.ContentUris.withAppendedId(base, id), c.getString(1) ?: "image/png"))
+                }
+            }
+        } catch (t: Throwable) { CrashLog.record(this, t) }
+        return out
+    }
+
+    private fun loadThumb(s: Shot): android.graphics.Bitmap? = try {
+        if (Build.VERSION.SDK_INT >= 29) contentResolver.loadThumbnail(s.uri, android.util.Size(360, 360), null)
+        else @Suppress("DEPRECATION") android.provider.MediaStore.Images.Thumbnails.getThumbnail(
+            contentResolver, s.id, android.provider.MediaStore.Images.Thumbnails.MINI_KIND, null)
+    } catch (_: Throwable) { null }
+
+    private fun panelMessage(h: Int, msg: String, button: String? = null, action: (() -> Unit)? = null): View {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), 0, dp(24), 0)
+        }
+        col.addView(TextView(this).apply {
+            text = msg
+            setTextColor(HINT_FG)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
+        })
+        if (button != null && action != null) {
+            col.addView(TextView(this).apply {
+                text = button
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                gravity = Gravity.CENTER
+                setPadding(dp(22), 0, dp(22), 0)
+                background = rounded(ACCENT_BG, dp(22).toFloat())
+                setOnClickListener { v -> tap(v); action() }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)).apply { topMargin = dp(16) })
+        }
+        return col
+    }
+
+    /** Miniaturas dos últimos prints; tocar envia a imagem para o app (ou copia, se o campo não aceitar). */
+    private fun printsPanel(h: Int): View {
+        if (!hasMediaPermission()) {
+            return panelMessage(h,
+                "Para mostrar seus prints aqui, o Trechos precisa ver as imagens do aparelho.\nNada sai do celular.",
+                "Permitir") {
+                reopenPrints = true
+                startActivity(Intent(this, PermissionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+        val frame = FrameLayout(this)
+        val loading = panelMessage(h, "Carregando prints…")
+        frame.addView(loading)
+        mediaWorker.execute {
+            val shots = queryShots()
+            main.post {
+                if (!clipOpen || panelTab != PanelTab.PRINTS) return@post
+                frame.removeAllViews()
+                if (shots.isEmpty()) { frame.addView(panelMessage(h, "Nenhum print encontrado.")); return@post }
+                frame.addView(shotsGrid(shots))
+            }
+        }
+        return frame
+    }
+
+    private fun shotsGrid(shots: List<Shot>): View = android.widget.GridView(this).apply {
+        numColumns = 3
+        horizontalSpacing = dp(6)
+        verticalSpacing = dp(6)
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+        clipToPadding = false
+        isVerticalScrollBarEnabled = false
+        selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+        val cell = (resources.displayMetrics.widthPixels / 3.4f).toInt()
+        adapter = object : android.widget.BaseAdapter() {
+            override fun getCount() = shots.size
+            override fun getItem(i: Int) = shots[i]
+            override fun getItemId(i: Int) = shots[i].id
+            override fun getView(i: Int, convert: View?, parent: android.view.ViewGroup?): View {
+                val s = shots[i]
+                val iv = (convert as? android.widget.ImageView) ?: android.widget.ImageView(this@TrechosKeyboardService).apply {
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                    layoutParams = android.widget.AbsListView.LayoutParams(android.widget.AbsListView.LayoutParams.MATCH_PARENT, cell)
+                    background = rounded(KEY_BG, dp(14).toFloat())
+                    clipToOutline = true
+                }
+                iv.tag = s.id
+                val cached = thumbs.get(s.id)
+                iv.setImageBitmap(cached)
+                if (cached == null) mediaWorker.execute {
+                    val bmp = loadThumb(s) ?: return@execute
+                    thumbs.put(s.id, bmp)
+                    main.post { if (iv.tag == s.id) iv.setImageBitmap(bmp) }
+                }
+                return iv
+            }
+        }
+        setOnItemClickListener { _, v, i, _ -> tap(v); sendShot(shots[i]) }
+    }
+
+    /**
+     * Envia o print para o app: copia para o cache do Trechos (o app que recebe só ganha acesso
+     * a esse arquivo) e entrega pelo "commitContent". Se o campo não aceitar imagem, o print vai
+     * para a área de transferência, para colar.
+     */
+    private fun sendShot(s: Shot) {
+        mediaWorker.execute {
+            val file = try {
+                val dir = File(cacheDir, "prints").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+                val ext = when { s.mime.endsWith("jpeg") || s.mime.endsWith("jpg") -> "jpg"; s.mime.endsWith("webp") -> "webp"; else -> "png" }
+                File(dir, "print-${s.id}.$ext").also { f ->
+                    contentResolver.openInputStream(s.uri)?.use { input -> f.outputStream().use { input.copyTo(it) } }
+                }
+            } catch (t: Throwable) { CrashLog.record(this, t); null } ?: return@execute
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.arquivos", file)
+            main.post { deliverImage(uri, s.mime) }
+        }
+    }
+
+    private fun deliverImage(uri: android.net.Uri, mime: String) {
+        val info = currentInputEditorInfo
+        val ic = currentInputConnection
+        if (info != null && ic != null) {
+            val accepted = androidx.core.view.inputmethod.EditorInfoCompat.getContentMimeTypes(info)
+                .any { android.content.ClipDescription.compareMimeTypes(mime, it) }
+            if (accepted) {
+                var flags = 0
+                if (Build.VERSION.SDK_INT >= 25) flags = androidx.core.view.inputmethod.InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION
+                else grantUriPermission(info.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val content = androidx.core.view.inputmethod.InputContentInfoCompat(
+                    uri, android.content.ClipDescription("Print", arrayOf(mime)), null)
+                if (androidx.core.view.inputmethod.InputConnectionCompat.commitContent(ic, info, content, flags, null)) {
+                    closeClipboard()
+                    return
+                }
+            }
+        }
+        try {
+            clipboard.setPrimaryClip(android.content.ClipData.newUri(contentResolver, "Print", uri))
+            android.widget.Toast.makeText(this, "Este campo não recebe imagem direto. O print foi copiado: segure o campo e toque em Colar.",
+                android.widget.Toast.LENGTH_LONG).show()
+        } catch (t: Throwable) { CrashLog.record(this, t) }
+    }
+
+    // ------------------------------------------------ copiados
+
+    private fun copiedPanel(h: Int): View {
+        clipStore.prune()
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(2), 0, dp(2)) }
         val items = clipStore.items
         if (items.isEmpty()) {
@@ -2150,15 +2449,7 @@ class TrechosKeyboardService : InputMethodService() {
                 setPadding(0, dp(6), 0, dp(6))
             })
         }
-        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(list) }
-        body.addView(scroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, h))
-        if (animated) {
-            animateIn(scroll, dy = dp(24).toFloat(), duration = 220)
-            // cartões aparecem em cascata (só os primeiros, os de baixo já estão fora da tela)
-            for (i in 0 until minOf(list.childCount, 6)) {
-                animateIn(list.getChildAt(i), dy = dp(10).toFloat(), duration = 200, delay = 40L * i)
-            }
-        }
+        return ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(list) }
     }
 
     private fun clipCard(item: ClipStore.Item): TextView = TextView(this).apply {
@@ -2217,7 +2508,7 @@ class TrechosKeyboardService : InputMethodService() {
                 setOnClickListener { v -> tap(v); closeMenuAnimated(); action() }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(50)))
         }
-        item("Área de transferência", R.drawable.ic_clipboard) { openClipboard() }
+        item("Emojis, prints e copiados", R.drawable.ic_smiley) { openClipboard() }
         if (mode != Mode.QWERTY) item("Teclado QWERTY", R.drawable.ic_keyboard) { setMode(Mode.QWERTY) }
         if (mode != Mode.TRECHOS) item("Grade de trechos", R.drawable.ic_grid) { setMode(Mode.TRECHOS) }
         if (mode != Mode.HIBRIDO) item("Híbrido: letra + trechos", R.drawable.ic_rows) { setMode(Mode.HIBRIDO) }
@@ -2809,7 +3100,7 @@ class TrechosKeyboardService : InputMethodService() {
         fg = FG
         hintFg = HINT_FG
         textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
-        radiusPx = dp(9).toFloat()
+        radiusPx = dp(10).toFloat()
         insetX = dp(3).toFloat()
         insetY = dp(4).toFloat()
         this.bold = bold
@@ -3024,21 +3315,38 @@ class TrechosKeyboardService : InputMethodService() {
         private val SYM1_ROWS = listOf("+×÷=/_<>[]", "!@#$%^&*()", "-'\":;,?")
         private val SYM2_ROWS = listOf("`~\\|{}€£¥¢", "°•§¶©®™✓…·", "«»¡¿¬‰¤")
 
-        // paleta (inspirada no Samsung escuro / Material 3)
-        private val BG = Color.parseColor("#0E0E0F")
-        private val BAR_BG = Color.parseColor("#161617")
-        private val KEY_BG = Color.parseColor("#3A3A3C")
-        private val FN_BG = Color.parseColor("#232325")
-        private val PRESSED_BG = Color.parseColor("#55555A")
-        private val PRESSED_FLAT = Color.parseColor("#2C2C2F")
-        private val CELL_BG = Color.parseColor("#2B4166")
-        private val CELL_PRESSED = Color.parseColor("#3D5A8A")
-        private val PREVIEW_BG = Color.parseColor("#4A4A4E")
-        private val MENU_BG = Color.parseColor("#2A2A2D")
-        private val CHIP_BG = Color.parseColor("#26324A")
-        private val ACCENT_BG = Color.parseColor("#4D86F7")
-        private val ACCENT_PRESSED = Color.parseColor("#6C9BFA")
-        private val ARMED_BG = Color.parseColor("#33415A")
+        // paleta: vem do tema escolhido (KeyboardTheme); applyTheme troca tudo de uma vez
+        private var BG = 0
+        private var BAR_BG = 0
+        private var KEY_BG = 0
+        private var FN_BG = 0
+        private var PRESSED_BG = 0
+        private var PRESSED_FLAT = 0
+        private var CELL_BG = 0
+        private var CELL_PRESSED = 0
+        private var PREVIEW_BG = 0
+        private var MENU_BG = 0
+        private var CHIP_BG = 0
+        private var ACCENT_BG = 0
+        private var ACCENT_PRESSED = 0
+        private var ARMED_BG = 0
+        private var ACCENT = 0
+        private var FG = 0
+        private var HINT_FG = 0
+        private var DIVIDER = 0
+        private var LIGHT_THEME = false
+
+        private fun applyTheme(t: KeyboardTheme) {
+            BG = t.bg; BAR_BG = t.bg; KEY_BG = t.key; FN_BG = t.fn
+            PRESSED_BG = t.pressed; PRESSED_FLAT = t.pressedFlat
+            CELL_BG = t.cell; CELL_PRESSED = t.cellPressed
+            PREVIEW_BG = t.preview; MENU_BG = t.menu; CHIP_BG = t.chip
+            ACCENT_BG = t.primary; ACCENT_PRESSED = t.primaryPressed; ARMED_BG = t.armed
+            ACCENT = t.accent; FG = t.fg; HINT_FG = t.hintFg; DIVIDER = t.divider
+            LIGHT_THEME = t.light
+        }
+
+        init { applyTheme(KeyboardTheme.AMOLED) }
 
         /** Regiões do Traço: o QWERTY encolhido numa grade 3x3 (linha a linha). */
         private val REGIONS = listOf("qwe", "rtyu", "iop", "asd", "fgh", "jkl", "zxc", "vbnm", "")
@@ -3060,9 +3368,5 @@ class TrechosKeyboardService : InputMethodService() {
         private const val ARMED_HOLD_MS = 450L
         /** Sinais que grudam na palavra anterior (sem espaço antes). */
         private val GLUED_PUNCT = setOf(",", ".", "!", "?", ";", ":", "…")
-        private val ACCENT = Color.parseColor("#7FA8FF")
-        private val FG = Color.parseColor("#F2F2F4")
-        private val HINT_FG = Color.parseColor("#B8B8BE")
-        private val DIVIDER = Color.parseColor("#3A3A3C")
     }
 }

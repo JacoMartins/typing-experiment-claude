@@ -55,8 +55,14 @@ object Prefs {
     /** Largura do teclado no modo de uma mão (fração da tela). */
     const val ONE_HAND_WIDTH = 0.82f
 
+    /** Tema do teclado e do app ([KeyboardTheme.id]); o padrão é o AMOLED. */
+    const val THEME = "tema"
+
+    /** Últimos emojis usados (separados por espaço, o mais recente primeiro). */
+    const val RECENT_EMOJIS = "emojis_recentes"
+
     /** Preferências que mudam o layout do teclado (exigem recriar a View). */
-    val LAYOUT_KEYS = setOf(HEIGHT, LAYOUT, FLOAT_WIDTH, PREVIEW)
+    val LAYOUT_KEYS = setOf(HEIGHT, LAYOUT, FLOAT_WIDTH, PREVIEW, THEME)
 
     fun of(context: Context): SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 }

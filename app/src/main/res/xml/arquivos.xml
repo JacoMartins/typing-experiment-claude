@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Pastas que o FileProvider pode compartilhar: só o CSV das métricas -->
+<!-- Pastas que o FileProvider pode compartilhar: o CSV das métricas e a cópia do print enviado -->
 <paths>
     <cache-path name="metricas" path="metricas/" />
+    <cache-path name="prints" path="prints/" />
 </paths>

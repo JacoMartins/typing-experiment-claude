@@ -19,7 +19,7 @@ class SettingsActivity : ComponentActivity() {
         state = SettingsState(this)
         state.requestedTab = intent?.getStringExtra(EXTRA_TAB)
         setContent {
-            TrechosTheme {
+            TrechosTheme(state.theme) {
                 SettingsApp(state)
             }
         }
