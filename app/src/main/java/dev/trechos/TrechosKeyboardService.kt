@@ -188,6 +188,8 @@ class TrechosKeyboardService : InputMethodService() {
     private var letters: List<String> = emptyList()
     /** token -> como o começo da palavra deve ficar (acento que você não digitou). */
     private var pieceFixes: Map<String, String> = emptyMap()
+    /** Última correção automática (como ficou, como você escreveu): o apagar logo em seguida desfaz. */
+    private var undoFix: Pair<String, String>? = null
     private var numeric = false
     private var phone = false
     private val pieceStack = ArrayDeque<String>()
@@ -720,6 +722,7 @@ class TrechosKeyboardService : InputMethodService() {
     // ---------------------------------------------------------------- ações
 
     private fun commit(text: String) {
+        undoFix = null
         currentInputConnection?.commitText(text, 1)
         if (text.isNotEmpty() && !chipUsed) { chipUsed = true; updateBar() }
         if (shift == Shift.ONCE && text.any { it.isLetter() }) {
@@ -729,6 +732,7 @@ class TrechosKeyboardService : InputMethodService() {
     }
 
     private fun typeChar(c: String) {
+        if (c in GLUED_PUNCT) { punct(c); return }
         track(Telemetry.LETTER, 1)
         forceLetters = false   // híbrido: depois da letra avulsa, a grade volta
         val out = if (shift != Shift.OFF) c.uppercase() else c
@@ -750,6 +754,7 @@ class TrechosKeyboardService : InputMethodService() {
         learnChoice(before, s)
         // palavra acentuada digitada sem acento: corrige o começo junto ("informaca" + "o" -> "informação")
         val fix = pieceFixes[s.lowercase()]
+        var fixedFrom: Pair<String, String>? = null
         if (fix != null) {
             var i = before.length
             while (i > 0 && before[i - 1].isLetter()) i--
@@ -765,10 +770,12 @@ class TrechosKeyboardService : InputMethodService() {
                 ic?.deleteSurroundingText(typed.length, 0)
                 ic?.commitText(fixed, 1)
                 ic?.endBatchEdit()
+                fixedFrom = fixed to typed
             }
         }
         pieceStack.addLast(s)
         commit(s)
+        fixedFrom?.let { (fixed, typed) -> undoFix = (fixed + s) to (typed + s) }
         lastAutoSpace = s.endsWith(" ")
         // se o token tem espaço, uma palavra acabou: aprende com ela
         val sp = s.lastIndexOf(' ')
@@ -826,21 +833,26 @@ class TrechosKeyboardService : InputMethodService() {
     }
 
     private fun space() {
-        track(Telemetry.SPACE, 1)
         val before = textBefore()
+        // o espaço já foi posto sozinho (depois de sugestão ou pontuação): não dobra
+        if (lastAutoSpace && before.endsWith(" ")) { lastAutoSpace = false; return }
+        track(Telemetry.SPACE, 1)
         commit(" ")
         learnFrom("$before ")
         pieceStack.clear()
         lastAutoSpace = false
     }
 
-    /** Vírgula, ponto etc.: cola na palavra se o espaço anterior foi automático. */
+    /**
+     * Vírgula, ponto, ?, ! etc.: em português não há espaço antes deles, então o espaço
+     * logo depois de uma palavra é tirado (seja automático ou digitado) e volta depois do sinal.
+     */
     private fun punct(c: String) {
         track(Telemetry.PUNCT, 1)
         val ic = currentInputConnection ?: return
         val before = textBefore()
         ic.beginBatchEdit()
-        if ((lastAutoSpace || gridShown) && before.endsWith(" ")) {
+        if (before.endsWith(" ") && before.length >= 2 && !before[before.length - 2].isWhitespace()) {
             ic.deleteSurroundingText(1, 0)
             commit("$c ")
             lastAutoSpace = true
@@ -860,6 +872,18 @@ class TrechosKeyboardService : InputMethodService() {
         val sel = ic.getSelectedText(0)
         if (!sel.isNullOrEmpty()) { ic.commitText("", 1); return }
         val before = textBefore()
+        // logo depois de uma correção automática: o apagar devolve o que você escreveu
+        undoFix?.let { (now, was) ->
+            undoFix = null
+            if (before.endsWith(now)) {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(now.length, 0)
+                ic.commitText(was, 1)
+                ic.endBatchEdit()
+                pieceStack.clear()
+                return
+            }
+        }
         val last = pieceStack.removeLastOrNull()
         if (gridShown && last != null && before.endsWith(last)) {
             ic.deleteSurroundingText(last.length, 0)
@@ -1791,6 +1815,7 @@ class TrechosKeyboardService : InputMethodService() {
             ?: pageButton?.let { keyUnder(listOf(it), rawX, rawY) }
 
     private var armedDownAt = 0L
+    private var armedLetter: String? = null
     private var armedMoved = false
     private var armedStartX = 0f
     private var armedStartY = 0f
@@ -1799,7 +1824,8 @@ class TrechosKeyboardService : InputMethodService() {
      * "Grade nasce no toque": desceu o dedo numa letra com o QWERTY armado ->
      * a grade aparece com o token mais provável exatamente sob o dedo.
      * Onde o dedo SOLTAR decide o que acontece:
-     *  - numa célula: escreve aquele token (toque rápido = o mais provável);
+     *  - toque sem arrastar: escreve a letra tocada (nunca um token que ainda não apareceu);
+     *  - arrastou até uma célula: escreve aquele token;
      *  - numa letra da faixa: escreve a letra;
      *  - no ⟳: próxima página;
      *  - segurou parado ~½ s, ou soltou fora de tudo: só deixa a grade aberta.
@@ -1814,6 +1840,7 @@ class TrechosKeyboardService : InputMethodService() {
                 // a letra em que o dedo encostou vale: a grade nasce só com tokens que começam com ela
                 val touched = letterKeyAt(ev.rawX, ev.rawY)
                 val letter = letterKeys.firstOrNull { it.first === touched }?.second
+                armedLetter = letter
                 if (letter != null) showLetterTokens(letter)
                 setArmed(false)
                 hybridGrid = true
@@ -1836,8 +1863,17 @@ class TrechosKeyboardService : InputMethodService() {
                 t?.isPressed = false
                 armedCell = null
                 val held = !armedMoved && ev.eventTime - armedDownAt > ARMED_HOLD_MS
+                val letter = armedLetter
+                armedLetter = null
                 when {
-                    t == null || held -> Unit                         // só abre a grade
+                    held -> Unit                                      // só abre a grade
+                    !armedMoved && letter != null -> {
+                        // toque sem arrastar: a grade nasceu sob o dedo e você não viu o token,
+                        // então vale a letra; a grade fica aberta para o próximo toque
+                        ++letterSeq
+                        typeChar(letter)
+                    }
+                    t == null -> Unit
                     t === pageButton -> changePage(1)
                     t in letterViews -> (t.tag as? String)?.let { typeLetter(it) }
                     t in cellViews -> pickPiece(t)
@@ -3020,6 +3056,8 @@ class TrechosKeyboardService : InputMethodService() {
         private const val TURN_COS = 0.64f
         /** Segurar parado este tempo no toque armado só abre a grade, sem escrever. */
         private const val ARMED_HOLD_MS = 450L
+        /** Sinais que grudam na palavra anterior (sem espaço antes). */
+        private val GLUED_PUNCT = setOf(",", ".", "!", "?", ";", ":", "…")
         private val ACCENT = Color.parseColor("#7FA8FF")
         private val FG = Color.parseColor("#F2F2F4")
         private val HINT_FG = Color.parseColor("#B8B8BE")
