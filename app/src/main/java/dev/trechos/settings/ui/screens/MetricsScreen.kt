@@ -272,10 +272,19 @@ private fun StatCard(big: String, title: String, detail: String) {
     }
 }
 
-/** Barras verticais finas: ppm a cada 100 palavras de um modo (últimos 40 pontos). */
+/** Média de ppm e correções de um trecho de blocos. */
+private fun mean(bs: List<Telemetry.Block>) =
+    Telemetry.Block(bs.sumOf { it.ppm } / bs.size, bs.sumOf { it.correctionPct } / bs.size)
+
+/**
+ * Barras verticais finas com o histórico inteiro de um modo: até 40 barras, cada uma a média
+ * de blocos seguidos de 100 palavras quando há mais de 40 blocos.
+ */
 @Composable
 private fun CurveCard(name: String, curve: Telemetry.Curve) {
-    val blocks = curve.blocks.takeLast(40)
+    val all = curve.blocks
+    val per = maxOf(1, (all.size + 39) / 40)
+    val blocks = all.chunked(per).map(::mean)
     val barColor = MaterialTheme.colorScheme.primary
     val axis = MaterialTheme.colorScheme.outlineVariant
     Column(
@@ -310,10 +319,14 @@ private fun CurveCard(name: String, curve: Telemetry.Curve) {
                 drawRoundRect(barColor, topLeft = Offset(x, size.height - h), size = Size(barW, h), cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()))
             }
         }
-        val first = blocks.first()
-        val last = blocks.last()
+        // começo e agora: média de até 5 blocos (500 palavras) em cada ponta, menos sujeita a um bloco ruim
+        val n = minOf(5, maxOf(1, all.size / 2))
+        val first = mean(all.take(n))
+        val last = mean(all.takeLast(n))
+        val span = if (per > 1) "cada barra = ${per * Telemetry.BLOCK_WORDS} palavras\n" else ""
         Text(
-            "primeiro: ${fmt(first.ppm)} ppm, ${fmt(first.correctionPct)}% corr. · último: ${fmt(last.ppm)} ppm, ${fmt(last.correctionPct)}% corr.",
+            span + "primeiras ${n * Telemetry.BLOCK_WORDS}: ${fmt(first.ppm)} ppm, ${fmt(first.correctionPct)}% corr. · " +
+                "últimas ${n * Telemetry.BLOCK_WORDS}: ${fmt(last.ppm)} ppm, ${fmt(last.correctionPct)}% corr.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
