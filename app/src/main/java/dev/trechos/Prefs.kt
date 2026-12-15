@@ -55,6 +55,9 @@ object Prefs {
     /** Largura do teclado no modo de uma mão (fração da tela). */
     const val ONE_HAND_WIDTH = 0.82f
 
+    /** Híbrido: toque rápido com as letras azuladas escreve o token mais provável (sem arrastar). */
+    const val AUTO_TOKEN = "hibrido_token_automatico"
+
     /** Tema do teclado e do app ([KeyboardTheme.id]); o padrão é o AMOLED. */
     const val THEME = "tema"
 

@@ -99,6 +99,12 @@ fun KeyboardScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier =
                 valueLabel = "${state.hybridLetters}",
                 onChange = { state.updateHybridLetters(it.roundToInt()) }
             )
+            SwitchRow(
+                PhIcons.Regular.HandTap, "Sugestão automática",
+                "Com as letras azuladas, um toque rápido já escreve o trecho mais provável. " +
+                    "Desligado, o toque escreve a letra e a grade abre para você escolher.",
+                checked = state.autoToken, onChange = state::updateAutoToken
+            )
 
             SectionTitle("Gestos")
             SwitchRow(

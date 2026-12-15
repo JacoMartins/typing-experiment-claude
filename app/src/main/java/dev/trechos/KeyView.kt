@@ -35,6 +35,9 @@ class KeyView(context: Context) : View(context) {
     var textSizePx: Float = 0f
     var bold = false
     var radiusPx: Float = 0f
+    /** Contorno fino da tecla (0 = sem contorno). */
+    var borderColor: Int = 0
+    var borderPx: Float = 0f
     var iconSizePx: Int = 0
 
     /** Recuo do desenho em relação à área de toque. */
@@ -56,6 +59,7 @@ class KeyView(context: Context) : View(context) {
     private val rect = RectF()
     private val edgeRect = RectF()
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     // animação de toque: 0 = solta, 1 = pressionada
     private var press = 0f
@@ -104,7 +108,15 @@ class KeyView(context: Context) : View(context) {
         val scale = 1f - 0.05f * press
         canvas.save()
         canvas.scale(scale, scale, cx, cy)
-        if (bgPaint.color != 0) {
+        if (bgPaint.color != 0 && borderPx > 0f && borderColor != 0) {
+            // tecla com contorno fino: preenchimento + traço por dentro da borda
+            canvas.drawRoundRect(rect, radiusPx, radiusPx, bgPaint)
+            borderPaint.color = borderColor
+            borderPaint.strokeWidth = borderPx
+            val half = borderPx / 2f
+            edgeRect.set(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)
+            canvas.drawRoundRect(edgeRect, radiusPx - half, radiusPx - half, borderPaint)
+        } else if (bgPaint.color != 0) {
             // Borda de luz bem sutil para um 3D leve:
             //  - tecla escura: linha clara no TOPO (luz batendo de cima);
             //  - tecla clara: linha escura na BASE (sombra embaixo).

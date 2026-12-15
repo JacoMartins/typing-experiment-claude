@@ -373,6 +373,7 @@ class TrechosKeyboardService : InputMethodService() {
         predictors.values.forEach { it.abbreviations = abbrOn }
         pauseMs = prefs.getInt(Prefs.DWELL_MS, 220).coerceIn(100, 600).toLong()
         applyTheme(KeyboardTheme.byId(prefs.getString(Prefs.THEME, null)))
+        autoToken = prefs.getBoolean(Prefs.AUTO_TOKEN, true)
         languages = (prefs.getString(Prefs.LANGUAGES, "pt,en") ?: "pt,en")
             .split(',').filter { it in LANGUAGE_FILES }.ifEmpty { listOf("pt") }
         val saved = prefs.getString(Prefs.LANGUAGE, languages.first()) ?: languages.first()
@@ -392,7 +393,7 @@ class TrechosKeyboardService : InputMethodService() {
                 bg { try { t?.writableDatabase?.delete("ev", null, null) } catch (_: Exception) {} }
                 lastEventAt = 0L
             }
-            key == Prefs.HYBRID_LETTERS || key == Prefs.SWIPE || key == Prefs.DWELL_MS || key == Prefs.SWIPE_ABBR -> {
+            key == Prefs.HYBRID_LETTERS || key == Prefs.AUTO_TOKEN || key == Prefs.SWIPE || key == Prefs.DWELL_MS || key == Prefs.SWIPE_ABBR -> {
                 readSettings()
                 gestureLayers.forEach { it.swipeEnabled = swipeOn }
             }
@@ -430,6 +431,7 @@ class TrechosKeyboardService : InputMethodService() {
                 background = GradientDrawable().apply {
                     setColor(BG)
                     cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                    setStroke(hairline(), BORDER)   // contorno fino do teclado
                 }
             } else {
                 setBackgroundColor(BG)
@@ -496,7 +498,7 @@ class TrechosKeyboardService : InputMethodService() {
     private fun floatingCard(board: View): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(BG, dp(18).toFloat())
+            background = rounded(BG, dp(18).toFloat()).apply { setStroke(hairline(), BORDER) }
             clipToOutline = true
             elevation = dp(8).toFloat()
             layoutParams = FrameLayout.LayoutParams(boardWidth(), FrameLayout.LayoutParams.WRAP_CONTENT)
@@ -1847,6 +1849,8 @@ class TrechosKeyboardService : InputMethodService() {
 
     private var armedDownAt = 0L
     private var armedLetter: String? = null
+    /** Preferência: toque rápido escreve o token mais provável (como antes) em vez da letra. */
+    private var autoToken = true
     private var armedMoved = false
     private var armedStartX = 0f
     private var armedStartY = 0f
@@ -1898,7 +1902,7 @@ class TrechosKeyboardService : InputMethodService() {
                 armedLetter = null
                 when {
                     held -> Unit                                      // só abre a grade
-                    !armedMoved && letter != null -> {
+                    !armedMoved && letter != null && !autoToken -> {
                         // toque sem arrastar: a grade nasceu sob o dedo e você não viu o token,
                         // então vale a letra; a grade fica aberta para o próximo toque
                         ++letterSeq
@@ -3009,7 +3013,7 @@ class TrechosKeyboardService : InputMethodService() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         // fileira de números, como no Samsung (inclusive na tela de símbolos)
         val nums = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (d in "1234567890") nums.addView(charKey(d.toString(), 22f, null, emptyList()), keyParams(1f, NUM_H))
+        for (d in "1234567890") nums.addView(charKey(d.toString(), 22f, null, NUMBER_OPTIONS[d].orEmpty()), keyParams(1f, NUM_H))
         col.addView(nums)
 
         when (layer) {
@@ -3102,6 +3106,7 @@ class TrechosKeyboardService : InputMethodService() {
         hintFg = HINT_FG
         textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
         radiusPx = dp(10).toFloat()
+        if (bg != 0) { borderColor = BORDER; borderPx = 0.75f * resources.displayMetrics.density }
         insetX = dp(3).toFloat()
         insetY = dp(4).toFloat()
         this.bold = bold
@@ -3270,6 +3275,9 @@ class TrechosKeyboardService : InputMethodService() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    /** Traço fino (0,75 dp, ao menos 1 px) para os contornos. */
+    private fun hairline() = maxOf(1, (0.75f * resources.displayMetrics.density).toInt())
+
     companion object {
         const val PREFS = Prefs.FILE
         const val KEY_MODE = Prefs.MODE
@@ -3313,6 +3321,20 @@ class TrechosKeyboardService : InputMethodService() {
             'c' to "çćč", 'n' to "ñń", 's' to "ßśš", 'y' to "ýÿ", 'z' to "žźż", 'g' to "ğ", 'l' to "ł",
         )
 
+        /** Segurar um número: frações, sobrescrito e subscrito. */
+        private val NUMBER_OPTIONS: Map<Char, List<String>> = mapOf(
+            '1' to "½ ⅓ ¼ ⅕ ⅙ ⅛ ¹ ₁",
+            '2' to "⅔ ⅖ ² ₂",
+            '3' to "¾ ⅗ ⅜ ³ ₃",
+            '4' to "⅘ ⁴ ₄",
+            '5' to "⅚ ⅝ ⁵ ₅",
+            '6' to "⁶ ₆",
+            '7' to "⅞ ⁷ ₇",
+            '8' to "⁸ ₈ ∞",
+            '9' to "⁹ ₉",
+            '0' to "⁰ ₀ ° ∅",
+        ).mapValues { it.value.split(' ') }
+
         private val SYM1_ROWS = listOf("+×÷=/_<>[]", "!@#$%^&*()", "-'\":;,?")
         private val SYM2_ROWS = listOf("`~\\|{}€£¥¢", "°•§¶©®™✓…·", "«»¡¿¬‰¤")
 
@@ -3335,6 +3357,7 @@ class TrechosKeyboardService : InputMethodService() {
         private var FG = 0
         private var HINT_FG = 0
         private var DIVIDER = 0
+        private var BORDER = 0
         private var LIGHT_THEME = false
 
         private fun applyTheme(t: KeyboardTheme) {
@@ -3343,7 +3366,7 @@ class TrechosKeyboardService : InputMethodService() {
             CELL_BG = t.cell; CELL_PRESSED = t.cellPressed
             PREVIEW_BG = t.preview; MENU_BG = t.menu; CHIP_BG = t.chip
             ACCENT_BG = t.primary; ACCENT_PRESSED = t.primaryPressed; ARMED_BG = t.armed
-            ACCENT = t.accent; FG = t.fg; HINT_FG = t.hintFg; DIVIDER = t.divider
+            ACCENT = t.accent; FG = t.fg; HINT_FG = t.hintFg; DIVIDER = t.divider; BORDER = t.border
             LIGHT_THEME = t.light
         }
 

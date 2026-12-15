@@ -52,6 +52,10 @@ class SettingsState(private val context: Context) {
         private set
     fun updateTheme(v: String) { theme = v; prefs.edit().putString(Prefs.THEME, v).apply() }
 
+    var autoToken by mutableStateOf(prefs.getBoolean(Prefs.AUTO_TOKEN, true))
+        private set
+    fun updateAutoToken(v: Boolean) { autoToken = v; prefs.edit().putBoolean(Prefs.AUTO_TOKEN, v).apply() }
+
     var swipeAbbr by mutableStateOf(prefs.getBoolean(Prefs.SWIPE_ABBR, true))
         private set
     fun updateSwipeAbbr(v: Boolean) { swipeAbbr = v; prefs.edit().putBoolean(Prefs.SWIPE_ABBR, v).apply() }

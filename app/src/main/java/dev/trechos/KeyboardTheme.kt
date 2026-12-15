@@ -35,6 +35,8 @@ data class KeyboardTheme(
     val fg: Int,
     val hintFg: Int,
     val divider: Int,
+    /** Contorno fino das teclas e do painel do teclado. */
+    val border: Int,
 ) {
     companion object {
         private fun c(hex: String) = Color.parseColor(hex)
@@ -42,13 +44,14 @@ data class KeyboardTheme(
         val AMOLED = KeyboardTheme(
             id = "amoled", name = "AMOLED", light = false,
             bg = c("#000000"),
-            key = c("#161B1D"), fn = c("#0E1212"),
-            pressed = c("#394447"), pressedFlat = c("#161B1D"),
+            key = c("#2A2D30"), fn = c("#1B1E20"),
+            pressed = c("#474C50"), pressedFlat = c("#1B1E20"),
             cell = c("#1C2547"), cellPressed = c("#30406B"),
             preview = c("#22292B"), menu = c("#161B1D"), chip = c("#1C2547"),
             primary = c("#3D5AFE"), primaryPressed = c("#3049D8"),
             armed = c("#1C2547"),
-            accent = c("#8C9EFF"), fg = c("#FFFFFF"), hintFg = c("#9A9A9E"), divider = c("#22292B"),
+            accent = c("#8C9EFF"), fg = c("#FFFFFF"), hintFg = c("#A3A6AA"), divider = c("#2A2D30"),
+            border = c("#3E4347"),
         )
 
         val GRAFITE = KeyboardTheme(
@@ -61,6 +64,7 @@ data class KeyboardTheme(
             primary = c("#0A84FF"), primaryPressed = c("#3D9BFF"),
             armed = c("#33415A"),
             accent = c("#7FB6FF"), fg = c("#F2F2F4"), hintFg = c("#B8B8BE"), divider = c("#48484B"),
+            border = c("#5E5E62"),
         )
 
         val CLARO = KeyboardTheme(
@@ -73,6 +77,7 @@ data class KeyboardTheme(
             primary = c("#3D5AFE"), primaryPressed = c("#3049D8"),
             armed = c("#C9D2FA"),
             accent = c("#304FFE"), fg = c("#17171A"), hintFg = c("#5C5C62"), divider = c("#B9BCC4"),
+            border = c("#B4B8C0"),
         )
 
         val ALL = listOf(AMOLED, GRAFITE, CLARO)
