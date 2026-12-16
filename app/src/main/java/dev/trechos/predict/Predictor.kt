@@ -49,6 +49,8 @@ class Predictor(val language: String = "pt") {
     @Volatile private var docEntries: List<DocWord> = emptyList()
 
     private val freq = HashMap<String, Float>(60_000)
+    /** Palavras que só existem porque o usuário as escreveu (fora do vocabulário geral). */
+    private val userOnly = HashSet<String>()
     private val bigrams = HashMap<String, HashMap<String, Float>>()
 
     // Índices reconstruídos sob demanda quando entram palavras novas.
@@ -103,6 +105,17 @@ class Predictor(val language: String = "pt") {
         val ctx = parse(t.substring(0, t.length - 1))
         val word = ctx.prefix
         if (word.isEmpty()) return
+        if (!freq.containsKey(word)) {
+            // Palavra nova. Erro de digitação de uma palavra conhecida ("impressao", "intimacap")
+            // nunca entra; o resto só entra depois de aparecer de novo (erros raramente se repetem).
+            if (looksLikeTypo(word)) return
+            val store = userStore
+            if (store != null) {
+                store.learnExact(pendingKey(language), word)
+                if (store.count(pendingKey(language), word) < PROMOTE_AT) return
+            }
+            userOnly.add(word)
+        }
         addWord(word, weight * WORD_WEIGHT)
         userStore?.learn(ctx.history, word)
         // vocabulário pessoal POR IDIOMA: na próxima carga, a palavra volta só para este idioma
@@ -111,7 +124,43 @@ class Predictor(val language: String = "pt") {
 
     /** Coloca no vocabulário uma palavra da memória pessoal (na carga do teclado). */
     fun addUserWord(word: String, count: Float, weight: Float) {
-        if (word.isNotEmpty() && word.all { it.isLetter() }) addWord(word, count * weight * WORD_WEIGHT)
+        if (word.isEmpty() || !word.all { it.isLetter() }) return
+        if (!freq.containsKey(word)) userOnly.add(word)
+        addWord(word, count * weight * WORD_WEIGHT)
+    }
+
+    /** A palavra está no vocabulário (geral ou já aprendida). */
+    fun isKnown(word: String) = freq.containsKey(word)
+
+    /**
+     * Parece um erro de digitação de uma palavra do vocabulário GERAL: a mesma palavra sem
+     * (ou com outro) acento, ou a 1 erro dela: tecla vizinha, letras invertidas, letra a mais
+     * ou a menos. Só faz sentido para palavras que não estão no vocabulário geral.
+     */
+    fun looksLikeTypo(word: String): Boolean {
+        rebuildIfDirty()
+        val s = strip(word.lowercase())
+        if (isBaseStripped(s, except = word)) return true
+        if (s.length < 4) return false
+        val variants = LinkedHashSet<String>()
+        for (i in s.indices) {
+            NEIGHBORS[s[i]]?.forEach { c -> variants.add(s.substring(0, i) + c + s.substring(i + 1)) }
+            if (i < s.length - 1) variants.add(s.substring(0, i) + s[i + 1] + s[i] + s.substring(i + 2))
+            variants.add(s.removeRange(i, i + 1))
+        }
+        for (i in 1 until s.length) for (c in 'a'..'z') variants.add(s.substring(0, i) + c + s.substring(i))
+        variants.remove(s)
+        return variants.any { it.length >= 3 && isBaseStripped(it, except = null) }
+    }
+
+    private fun isBaseStripped(stripped: String, except: String?): Boolean {
+        var i = lowerBound(strippedKeys, stripped)
+        while (i < strippedKeys.size && strippedKeys[i] == stripped) {
+            val w = byStripped[i]
+            if (w != except && w !in userOnly) return true
+            i++
+        }
+        return false
     }
 
     private fun addWord(w: String, c: Float) {
@@ -747,6 +796,12 @@ class Predictor(val language: String = "pt") {
 
         /** Contexto da memória pessoal que guarda o vocabulário de cada idioma. */
         fun vocabKey(language: String) = "@$language"
+
+        /** Contexto das palavras novas que ainda não entraram no vocabulário (esperando repetir). */
+        fun pendingKey(language: String) = "?$language"
+
+        /** Contagem (já descontada pelo tempo) para uma palavra nova entrar: ~2 vezes. */
+        const val PROMOTE_AT = 1.5f
 
         private val SINGLE_LETTER_WORDS = setOf("a", "e", "o", "é", "à", "i", "y", "u")
         /** Prefixo dos contextos de "token escolhido" na memória pessoal. */

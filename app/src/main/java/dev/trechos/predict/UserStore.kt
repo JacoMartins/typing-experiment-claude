@@ -23,6 +23,12 @@ interface UserStore {
     /** Registra [item] só no contexto exato [context] (usado para os tokens escolhidos na grade). */
     fun learnExact(context: String, item: String, now: Long = System.currentTimeMillis())
 
+    /** Contagem atual (descontada pelo tempo) de [item] em [context]; 0 se não existir. */
+    fun count(context: String, item: String): Float
+
+    /** Apaga [item] de todos os contextos (palavra aprendida por engano). */
+    fun forget(item: String)
+
     companion object {
         const val MAX_ORDER = 3
         const val HALF_LIFE_MS = 60L * 24 * 60 * 60 * 1000   // 60 dias
@@ -56,6 +62,15 @@ class MemoryUserStore : UserStore {
 
     override fun learn(history: List<String>, word: String, now: Long) {
         for (ctx in UserStore.contexts(history)) learnExact(ctx, word, now)
+    }
+
+    override fun count(context: String, item: String): Float {
+        val e = table[context]?.get(item) ?: return 0f
+        return e.count * UserStore.decay(System.currentTimeMillis() - e.last)
+    }
+
+    override fun forget(item: String) {
+        table.values.forEach { it.remove(item) }
     }
 
     override fun learnExact(context: String, item: String, now: Long) {

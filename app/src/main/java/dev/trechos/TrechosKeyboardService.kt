@@ -295,8 +295,19 @@ class TrechosKeyboardService : InputMethodService() {
             val store = userStore ?: openUserStore().also { userStore = it }
             p.userStore = store
             // vocabulário pessoal deste idioma (e, no português, o histórico de antes da separação)
-            for ((w, c) in store.followers(Predictor.vocabKey(lang), 5000)) p.addUserWord(w, c, USER_WEIGHT)
-            if (lang == "pt") for ((w, c) in store.followers("", 5000)) p.addUserWord(w, c, USER_WEIGHT)
+            val learned = store.followers(Predictor.vocabKey(lang), 5000).entries.toMutableList()
+            if (lang == "pt") learned += store.followers("", 5000).entries
+            // Faxina das palavras aprendidas por engano (erros de digitação que viraram sugestão):
+            // as que parecem erro de uma palavra conhecida e, na primeira vez, as que só apareceram
+            // uma vez. Palavras do vocabulário de outro idioma ficam.
+            val firstClean = !prefs.getBoolean(Prefs.VOCAB_CLEANED + lang, false)
+            val others = languages.filter { it != lang }
+            val junk = learned.filter { (w, c) ->
+                !p.isKnown(w) && (p.looksLikeTypo(w) || (firstClean && c <= 1.001f))
+            }.map { it.key }.toSet().filter { w -> others.none { store.count(Predictor.vocabKey(it), w) > 0f } }
+            junk.forEach { store.forget(it) }
+            if (firstClean) prefs.edit().putBoolean(Prefs.VOCAB_CLEANED + lang, true).apply()
+            for ((w, c) in learned) if (w !in junk) p.addUserWord(w, c, USER_WEIGHT)
             p.warmUp()
             p.abbreviations = abbrOn
             predictors[lang] = p

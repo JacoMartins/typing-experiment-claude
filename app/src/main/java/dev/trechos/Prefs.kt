@@ -58,6 +58,9 @@ object Prefs {
     /** Híbrido: toque rápido com as letras azuladas escreve o token mais provável (sem arrastar). */
     const val AUTO_TOKEN = "hibrido_token_automatico"
 
+    /** Faxina única das palavras aprendidas por engano já foi feita (+ idioma, ex.: "vocab_limpo_pt"). */
+    const val VOCAB_CLEANED = "vocab_limpo_"
+
     /** Tema do teclado e do app ([KeyboardTheme.id]); o padrão é o AMOLED. */
     const val THEME = "tema"
 

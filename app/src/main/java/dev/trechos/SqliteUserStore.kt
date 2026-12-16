@@ -58,6 +58,16 @@ class SqliteUserStore(context: Context) :
         upsert(writableDatabase, context, item, now)
     }
 
+    override fun count(context: String, item: String): Float {
+        readableDatabase.rawQuery("SELECT count, last FROM ngram WHERE ctx = ? AND word = ?", arrayOf(context, item)).use { c ->
+            return if (c.moveToFirst()) c.getFloat(0) * UserStore.decay(System.currentTimeMillis() - c.getLong(1)) else 0f
+        }
+    }
+
+    override fun forget(item: String) {
+        writableDatabase.delete("ngram", "word = ?", arrayOf(item))
+    }
+
     /** Soma 1 à contagem (já descontada pelo tempo) de (ctx, word). */
     private fun upsert(db: SQLiteDatabase, ctx: String, word: String, now: Long) {
         var count = 0f
