@@ -24,7 +24,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import dev.trechos.predict.MemoryUserStore
-import dev.trechos.predict.Glyphs
 import dev.trechos.predict.Predictor
 import dev.trechos.predict.UserStore
 import java.io.File
@@ -41,11 +40,11 @@ import kotlin.math.abs
 class TrechosKeyboardService : InputMethodService() {
 
     /**
-     * QWERTY: só letras. TRECHOS: só a grade de tokens.
+     * QWERTY: só letras. TRACO: 2 fileiras + tokens num gesto só.
      * HIBRIDO: começo de palavra no QWERTY; depois da 1ª letra, a grade continua a palavra;
      * quando a palavra termina, volta ao QWERTY.
      */
-    private enum class Mode { QWERTY, TRECHOS, HIBRIDO, TRACO, GLIFO }
+    private enum class Mode { QWERTY, HIBRIDO, TRACO }
     private enum class Layer { LETTERS, SYM1, SYM2 }
     private enum class Shift { OFF, ONCE, LOCK }
 
@@ -146,17 +145,8 @@ class TrechosKeyboardService : InputMethodService() {
     private var traceLettersBlock: View? = null
     private var traceInLetters = false
 
-    // ---- modo Glifos: a frase aberta (traços desde o último toque) e o que já foi escrito dela
-    private var glyphPad: GlyphPad? = null
     /** Swipe abreviado ("prcs" → preciso) ligado. */
     @Volatile private var abbrOn = true
-    @Volatile private var glyphTemplates: List<Glyphs.Template> = emptyList()
-    private var glyphTplKey = ""
-    /** Texto que o último glifo escreveu (palavra + espaço) e as outras leituras dele. */
-    private var glyphLast = ""
-    private var glyphLastCands: List<Glyphs.Cand> = emptyList()
-    private var glyphAlts: List<String> = emptyList()
-    private var glyphSeq = 0          // muda ao limpar (descarta reconhecimentos atrasados)
     private val traceSeg = ArrayList<FloatArray>()
     private var stripDownX = 0f
     private var stripDownY = 0f
@@ -176,7 +166,7 @@ class TrechosKeyboardService : InputMethodService() {
     private var forceLetters = false
 
     /** A grade de tokens está na tela (modo grade, ou híbrido no meio de uma palavra). */
-    private val gridShown get() = mode == Mode.TRECHOS || mode == Mode.TRACO || (mode == Mode.HIBRIDO && hybridGrid)
+    private val gridShown get() = mode == Mode.TRACO || (mode == Mode.HIBRIDO && hybridGrid)
     private var layer = Layer.LETTERS
     private var shift = Shift.OFF
 
@@ -253,8 +243,12 @@ class TrechosKeyboardService : InputMethodService() {
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         telemetry = try { Telemetry(this) } catch (_: Exception) { null }
         val savedMode = prefs.getString(KEY_MODE, Mode.QWERTY.name)
-        // "FLUXO" era o nome antigo do modo Traço
-        mode = if (savedMode == "FLUXO") Mode.TRACO else Mode.values().firstOrNull { it.name == savedMode } ?: Mode.QWERTY
+        // "FLUXO" era o nome antigo do modo Traço; Grade e Glifos saíram (viram o Híbrido)
+        mode = when (savedMode) {
+            "FLUXO" -> Mode.TRACO
+            "TRECHOS", "GLIFO" -> Mode.HIBRIDO
+            else -> Mode.values().firstOrNull { it.name == savedMode } ?: Mode.QWERTY
+        }
         clipStore = ClipStore(File(filesDir, ClipStore.FILE)).also { it.load() }
         clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.addPrimaryClipChangedListener(clipListener)
@@ -589,7 +583,6 @@ class TrechosKeyboardService : InputMethodService() {
         shift = Shift.OFF
         pieceStack.clear()
         lastAutoSpace = false
-        glyphReset()
         checkRecentClip()
         documentWords = emptyMap()
         refreshCount = 0   // força reler o documento do novo campo no próximo refresh
@@ -681,12 +674,7 @@ class TrechosKeyboardService : InputMethodService() {
                 pieceFixes = pr?.fixes ?: emptyMap()
                 letters = pr?.letters ?: emptyList()
                 page = 0
-                if (mode == Mode.GLIFO) {
-                    loadGlyphTemplates()
-                    val open = glyphLast.isNotEmpty() && textBefore().endsWith(glyphLast)
-                    words = if (open) glyphAlts else ws
-                    showWords(if (open) glyphAlts else ws.map { caseLike(before, it, wholeWord = true) }, clickable = true)
-                } else if (gestureAlts.isNotEmpty() && lastGesture.isNotEmpty() && textBefore().endsWith(lastGesture)) {
+                if (gestureAlts.isNotEmpty() && lastGesture.isNotEmpty() && textBefore().endsWith(lastGesture)) {
                     words = gestureAlts   // logo depois de um swipe: a barra mostra as outras leituras do traço
                     showWords(gestureAlts, clickable = true)
                 } else {
@@ -837,8 +825,6 @@ class TrechosKeyboardService : InputMethodService() {
 
     private fun pickWord(i: Int) {
         val w = words.getOrNull(i) ?: return
-        if (mode == Mode.GLIFO && glyphLast.isNotEmpty() && glyphAlts.contains(w)) { glyphChoose(w); return }
-        if (mode == Mode.GLIFO) glyphForget()
         track(Telemetry.WORD, w.length + 1)
         val ic = currentInputConnection ?: return
         // trocar a palavra do último swipe por outra leitura do traço
@@ -958,7 +944,6 @@ class TrechosKeyboardService : InputMethodService() {
     }
 
     private fun enter() {
-        if (mode == Mode.GLIFO) glyphForget()
         pieceStack.clear()
         lastAutoSpace = false
         val action = enterAction()
@@ -1120,204 +1105,6 @@ class TrechosKeyboardService : InputMethodService() {
         lastGesture = "$shown "
         altsAreTokens = false
         gestureAlts = alts.map { caseLike(before + sep, it, wholeWord = true) }
-    }
-
-    // ================================================================ modo Glifos
-
-    /**
-     * Tela preta: cada traço é uma palavra (glifo fixo do idioma, ou a forma do swipe no QWERTY).
-     * Traços seguidos formam uma frase, que é decodificada inteira e reescrita a cada traço
-     * (a palavra seguinte pode corrigir a anterior). Tocar fecha a frase; risco para a esquerda
-     * apaga a última palavra; a barra de cima mostra as outras leituras do último traço.
-     */
-    private fun buildGlyph(): View {
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val pad = GlyphPad(this, ACCENT)
-        pad.onStroke = { pts -> onGlyphStroke(pts) }
-        pad.onTap = { glyphTap() }
-        pad.showCheat = prefs.getBoolean(Prefs.GLYPH_CHEAT, true)
-        glyphPad = pad
-        col.addView(pad, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, kh(55) * 3 + kh(30)))
-        val qwertySet = glyphSetIsQwerty()
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bottom.addView(kv("ABC", FN_BG, 16f) { setMode(Mode.QWERTY) }, keyParams(1.1f))
-        bottom.addView(kv(if (qwertySet) "A" else "B", FN_BG, 16f, bold = true) {
-            prefs.edit().putString(Prefs.GLYPH_SET, if (glyphSetIsQwerty()) "mao" else "qwerty").apply()
-            setMode(Mode.GLIFO)
-        }.also { it.hint = "conj." }, keyParams(0.9f))
-        bottom.addView(kv("?", FN_BG, 18f) {
-            val on = !(glyphPad?.showCheat ?: true)
-            prefs.edit().putBoolean(Prefs.GLYPH_CHEAT, on).apply()
-            glyphPad?.showCheat = on
-        }, keyParams(0.8f))
-        bottom.addView(kv(bg = FN_BG, iconRes = R.drawable.ic_backspace) { glyphDelete() }, keyParams(1.1f))
-        if (qwertySet) {
-            for (w in Glyphs.SINGLE_LETTER[language] ?: emptyList()) {
-                bottom.addView(kv(w, KEY_BG, 18f) { glyphSingle(w) }, keyParams(0.8f))
-            }
-        }
-        bottom.addView(kv(",", FN_BG, 20f) { glyphForget(); punct(",") }, keyParams(0.7f))
-        bottom.addView(kv(".", FN_BG, 20f) { glyphForget(); punct(".") }, keyParams(0.7f))
-        bottom.addView(enterKey(), keyParams(1.1f))
-        col.addView(bottom)
-        loadGlyphTemplates()
-        return col
-    }
-
-    private fun glyphSetIsQwerty() = prefs.getString(Prefs.GLYPH_SET, "mao") == "qwerty"
-
-    /** Monta os modelos do conjunto e idioma atuais (em segundo plano; o QWERTY usa o vocabulário). */
-    private fun loadGlyphTemplates() {
-        val qwerty = glyphSetIsQwerty()
-        val key = "$language/$qwerty"
-        glyphPad?.let { pad ->
-            pad.qwertyGuide = qwerty
-            pad.hint = if (qwerty) "desenhe a forma da palavra no teclado · toque limpa"
-                else "um traço por palavra · toque limpa · ← apaga"
-        }
-        if (key == glyphTplKey && glyphTemplates.isNotEmpty()) { glyphPad?.cheat = if (qwerty) emptyList() else glyphTemplates; return }
-        val lang = language
-        val p = predictor ?: return
-        glyphTplKey = key
-        bg {
-            val tpl = if (qwerty) Glyphs.qwertyTemplates(p.topVocabulary(3000)) else Glyphs.handTemplates(lang)
-            main.post {
-                if (glyphTplKey != key) return@post
-                glyphTemplates = tpl
-                glyphPad?.cheat = if (qwerty) emptyList() else tpl
-            }
-        }
-    }
-
-    /** Limpa a tela preta e esquece o último glifo. */
-    private fun glyphReset() {
-        glyphForget()
-        glyphSeq++
-        glyphPad?.clearInk()
-    }
-
-    /** O último glifo deixa de poder ser trocado (você seguiu escrevendo de outro jeito). */
-    private fun glyphForget() {
-        glyphLast = ""
-        glyphLastCands = emptyList()
-        glyphAlts = emptyList()
-    }
-
-    /**
-     * Cada glifo é uma palavra, escrita na hora (com espaço depois). A forma decide os candidatos
-     * e o contexto (o que já está escrito antes) desempata. As palavras de antes nunca mudam.
-     */
-    private fun onGlyphStroke(pts: List<FloatArray>) {
-        val pad = glyphPad ?: return
-        // risco reto para a esquerda: apaga
-        val dx = pts.last()[0] - pts.first()[0]
-        val dy = pts.last()[1] - pts.first()[1]
-        var len = 0f
-        for (i in 1 until pts.size) len += kotlin.math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
-        if (dx < -pad.width * 0.12f && kotlin.math.abs(dy) < 0.4f * -dx && len < -dx * 1.25f) {
-            pad.dropLastInk()
-            pad.showGhost(glyphTemplates.firstOrNull { it.word == Glyphs.DELETE }, pts, "apagar")
-            glyphDelete()
-            return
-        }
-        val tpl = glyphTemplates
-        val p = predictor
-        if (tpl.isEmpty() || p == null) { pad.dropLastInk(); return }
-        val sizeKb = Glyphs.sizeOf(pts) / pad.width.coerceAtLeast(1)
-        val before = contextText()
-        val seq = glyphSeq
-        bg {
-            val cands = Glyphs.recognize(pts, tpl, sizeKb, 8).filter { it.word != Glyphs.DELETE }
-            val ranked = Glyphs.rank(cands, p.wordPriors(before, cands.map { it.word }))
-            main.post {
-                if (seq != glyphSeq || ranked.isEmpty()) { if (ranked.isEmpty()) pad.dropLastInk(); return@post }
-                val best = ranked[0]
-                val shown = glyphCommit(best.word)
-                glyphLastCands = ranked
-                glyphAlts = ranked.drop(1).map { it.word }.distinct().take(3)
-                pad.setLastLabel(shown.trim())
-                pad.showGhost(best.template, pts, shown.trim())
-                showWords(glyphAlts, clickable = true)
-                words = glyphAlts
-            }
-        }
-    }
-
-    /** Escreve a palavra de um glifo (separada da anterior, com espaço depois) e aprende com ela. */
-    private fun glyphCommit(w: String): String {
-        track(Telemetry.GLYPH, w.length + 1)
-        val before = textBefore()
-        val sep = if (before.isNotEmpty() && before.last().isLetterOrDigit()) " " else ""
-        val shown = if (w == "i" && language == "en") "I" else caseLike(before + sep, w, wholeWord = true)
-        commit("$sep$shown ")
-        learnFrom("$before$sep$shown ")
-        glyphLast = "$shown "
-        lastAutoSpace = true
-        pieceStack.clear()
-        return shown
-    }
-
-    /** Escolheu outra leitura do último glifo na barra de cima: troca só essa palavra. */
-    private fun glyphChoose(w: String) {
-        val ic = currentInputConnection ?: return
-        if (glyphLast.isEmpty() || !textBefore().endsWith(glyphLast)) { glyphForget(); return }
-        track(Telemetry.GLYPH_ALT, 0)
-        val context = textBefore().dropLast(glyphLast.length)
-        val shown = if (w == "i" && language == "en") "I" else caseLike(context, w, wholeWord = true)
-        ic.beginBatchEdit()
-        ic.deleteSurroundingText(glyphLast.length, 0)
-        commit("$shown ")
-        ic.endBatchEdit()
-        learnFrom("$context$shown ")
-        glyphLast = "$shown "
-        glyphAlts = glyphLastCands.map { it.word }.filter { it != w }.distinct().take(3)
-        glyphPad?.setLastLabel(shown)
-        showWords(glyphAlts, clickable = true)
-        words = glyphAlts
-    }
-
-    /** Palavra de uma letra (teclas do conjunto QWERTY). */
-    private fun glyphSingle(w: String) {
-        glyphCommit(w)
-        glyphForget()
-        refresh()
-    }
-
-    /** Toque na tela preta: limpa a tinta; se o texto não termina em espaço, põe um. */
-    private fun glyphTap() {
-        glyphPad?.clearInk()
-        glyphForget()
-        val before = textBefore()
-        if (before.isNotEmpty() && !before.last().isWhitespace()) space()
-        refresh()
-    }
-
-    /** Apaga a palavra antes do cursor (a do último glifo, se for ela). */
-    private fun glyphDelete() {
-        val ic = currentInputConnection ?: return
-        val before = textBefore()
-        if (glyphLast.isNotEmpty() && before.endsWith(glyphLast)) {
-            track(Telemetry.GLYPH_UNDO, 0)
-            ic.deleteSurroundingText(glyphLast.length, 0)
-            glyphPad?.dropLastInk()
-            glyphForget()
-            lastAutoSpace = false
-            refresh()
-            return
-        }
-        glyphForget()
-        track(Telemetry.BACKSPACE, -1)
-        val sel = ic.getSelectedText(0)
-        if (!sel.isNullOrEmpty()) { ic.commitText("", 1); return }
-        if (before.isEmpty()) { sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_DEL); return }
-        var i = before.length
-        while (i > 0 && before[i - 1] == ' ') i--
-        if (i == before.length || i > 0 && before[i - 1].isLetterOrDigit()) {
-            while (i > 0 && before[i - 1].isLetterOrDigit()) i--
-        }
-        if (i == before.length) i = before.length - 1
-        ic.deleteSurroundingText(before.length - i, 0)
-        lastAutoSpace = false
     }
 
     // ================================================================ gesto calmo (Híbrido)
@@ -1969,7 +1756,6 @@ class TrechosKeyboardService : InputMethodService() {
 
     private fun setMode(m: Mode) {
         traceEnd()
-        glyphReset()
         gridArmed = false
         hybridGrid = false
         forceLetters = false
@@ -2527,10 +2313,8 @@ class TrechosKeyboardService : InputMethodService() {
         }
         item("Emojis, prints e copiados", R.drawable.ic_smiley) { openClipboard() }
         if (mode != Mode.QWERTY) item("Teclado QWERTY", R.drawable.ic_keyboard) { setMode(Mode.QWERTY) }
-        if (mode != Mode.TRECHOS) item("Grade de trechos", R.drawable.ic_grid) { setMode(Mode.TRECHOS) }
         if (mode != Mode.HIBRIDO) item("Híbrido: letra + trechos", R.drawable.ic_rows) { setMode(Mode.HIBRIDO) }
         if (mode != Mode.TRACO) item("Traço: tokens num gesto só", R.drawable.ic_dots_six) { setMode(Mode.TRACO) }
-        if (mode != Mode.GLIFO) item("Glifos: desenhe palavras", R.drawable.ic_scribble) { setMode(Mode.GLIFO) }
         item("Métricas", R.drawable.ic_chart) {
             startActivity(Intent(this, dev.trechos.settings.SettingsActivity::class.java)
                 .putExtra(dev.trechos.settings.SettingsActivity.EXTRA_TAB, "METRICS")
@@ -2766,7 +2550,6 @@ class TrechosKeyboardService : InputMethodService() {
         hybridGridView = null
         traceLetterKeys.clear()
         traceLettersBlock = null
-        glyphPad = null
         gestureLayers.clear()
         gridSpaceKey = null
         gridBackKey = null
@@ -2789,7 +2572,6 @@ class TrechosKeyboardService : InputMethodService() {
                 g.visibility = if (hybridGrid) View.VISIBLE else View.INVISIBLE
             }
             mode == Mode.TRACO -> body.addView(buildTrace())
-            mode == Mode.GLIFO -> body.addView(buildGlyph())
             gridShown -> body.addView(buildGrid())
             else -> body.addView(wrapGesture(buildQwerty()))
         }
@@ -3067,8 +2849,10 @@ class TrechosKeyboardService : InputMethodService() {
         bottom.addView(kv(if (layer == Layer.LETTERS) "!#1" else "ABC", FN_BG, 17f) {
             layer = if (layer == Layer.LETTERS) Layer.SYM1 else Layer.LETTERS; buildBody()
         }, keyParams(1.3f))
-        // no lugar do globo do Samsung: troca para a grade de trechos
-        bottom.addView(kv(bg = FN_BG, iconRes = R.drawable.ic_grid) { setMode(Mode.TRECHOS) }.also { it.fg = ACCENT }, keyParams(1f))
+        // no lugar do globo do Samsung: alterna entre QWERTY e Híbrido
+        bottom.addView(kv(bg = FN_BG, iconRes = if (mode == Mode.HIBRIDO) R.drawable.ic_keyboard else R.drawable.ic_rows) {
+            setMode(if (mode == Mode.HIBRIDO) Mode.QWERTY else Mode.HIBRIDO)
+        }.also { it.fg = ACCENT }, keyParams(1f))
         bottom.addView(kv(",", KEY_BG, 22f) { punct(",") }, keyParams(1f))
         bottom.addView(spaceKey(), keyParams(4f))
         bottom.addView(kv(".", KEY_BG, 22f) { punct(".") }, keyParams(1f))
