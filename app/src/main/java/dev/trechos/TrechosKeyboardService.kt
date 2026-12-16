@@ -626,11 +626,19 @@ class TrechosKeyboardService : InputMethodService() {
         val ic = currentInputConnection ?: return
         val before = try { ic.getTextBeforeCursor(12_000, 0)?.toString() } catch (_: Exception) { null }.orEmpty()
         val after = try { ic.getTextAfterCursor(4_000, 0)?.toString() } catch (_: Exception) { null }.orEmpty()
+        // o que a outra pessoa escreveu por último nesta conversa (das notificações, só em memória)
+        val chat = ChatContext.latest(currentInputEditorInfo?.packageName)
+            ?.messages?.joinToString(" ") { it.text }.orEmpty()
         bg {
             val counts = HashMap<String, Int>()
             for (m in DOC_WORD.findAll((before + " " + after).lowercase())) {
                 val w = m.value
                 if (w.length >= 3) counts[w] = (counts[w] ?: 0) + 1
+            }
+            // palavras da mensagem recebida valem mais: a resposta costuma retomar os termos dela
+            for (m in DOC_WORD.findAll(chat.lowercase())) {
+                val w = m.value
+                if (w.length >= 3) counts[w] = (counts[w] ?: 0) + 2
             }
             documentWords = counts
         }

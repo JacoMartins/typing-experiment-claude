@@ -54,6 +54,10 @@ object Prefs {
     /** Híbrido: toque rápido com as letras azuladas escreve o token mais provável (sem arrastar). */
     const val AUTO_TOKEN = "hibrido_token_automatico"
 
+    /** Contexto das conversas (notificações dos apps de mensagem) ligado e de quais apps. */
+    const val CHAT_CONTEXT = "contexto_conversas"
+    const val CHAT_APPS = "contexto_apps"
+
     /** Faxina única das palavras aprendidas por engano já foi feita (+ idioma, ex.: "vocab_limpo_pt"). */
     const val VOCAB_CLEANED = "vocab_limpo_"
 

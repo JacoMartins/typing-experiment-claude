@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.trechos.ChatContext
 import dev.trechos.ClipStore
 import dev.trechos.CrashLog
 import dev.trechos.Telemetry
@@ -95,6 +96,39 @@ class SettingsState(private val context: Context) {
     fun updateHaptic(v: Boolean) { haptic = v; prefs.edit().putBoolean(Prefs.HAPTIC, v).apply() }
     fun updatePreview(v: Boolean) { preview = v; prefs.edit().putBoolean(Prefs.PREVIEW, v).apply() }
     fun updateLearn(v: Boolean) { learn = v; prefs.edit().putBoolean(Prefs.LEARN, v).apply() }
+
+    // ---- contexto das conversas (notificações)
+    var chatContext by mutableStateOf(prefs.getBoolean(Prefs.CHAT_CONTEXT, true))
+        private set
+    var chatApps by mutableStateOf(prefs.getStringSet(Prefs.CHAT_APPS, ChatContext.DEFAULT_APPS)?.toSet() ?: ChatContext.DEFAULT_APPS)
+        private set
+
+    fun updateChatContext(v: Boolean) {
+        chatContext = v
+        prefs.edit().putBoolean(Prefs.CHAT_CONTEXT, v).apply()
+        if (!v) ChatContext.clear()
+    }
+
+    fun toggleChatApp(pkg: String, on: Boolean) {
+        chatApps = if (on) chatApps + pkg else chatApps - pkg
+        prefs.edit().putStringSet(Prefs.CHAT_APPS, chatApps).apply()
+    }
+
+    /** O Android deu ao Trechos acesso às notificações? */
+    fun hasNotificationAccess(): Boolean =
+        androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+
+    fun openNotificationAccess() {
+        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** "Fulano (WhatsApp), há 3 min": mostra que a leitura funciona, sem mostrar a mensagem. */
+    fun lastContextSummary(): String? {
+        val c = ChatContext.newest() ?: return null
+        val min = ((System.currentTimeMillis() - c.at) / 60_000).toInt()
+        val app = ChatContext.APPS[c.pkg] ?: c.pkg
+        return "Última conversa lida: ${c.title} ($app), " + if (min < 1) "agora há pouco" else "há $min min"
+    }
 
     /** O teclado está ativado nas configurações do Android? */
     fun isEnabled(): Boolean {
