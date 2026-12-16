@@ -11,16 +11,18 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 
 /**
- * Fundo com "aro de luz": a luz vem de cima. O contorno é forte no topo, some no meio das
- * laterais e volta como um brilho pequeno embaixo ([rimBottom], mais fraco que [rimTop]).
+ * Fundo com o contorno "angular" do app de configurações (AngularBorder.kt): luz de cima
+ * ([key]) que desce suave pelas laterais e um reflexo menor embaixo ([bounce]).
+ * A cor de [rim] dá o tom da luz e o alfa dela, a força.
  *
- * [topRadius]/[bottomRadius]: cantos de cima e de baixo. [fade]: altura (px) em que a luz de
- * cima some; o brilho de baixo ocupa o mesmo tanto a partir da base.
+ * [topRadius]/[bottomRadius]: cantos de cima e de baixo. [fade]: altura (px) até onde a luz
+ * de cima chega; o reflexo de baixo ocupa o mesmo tanto a partir da base.
  */
 class RimDrawable(
     private val fill: Int,
-    private val rimTop: Int,
-    private val rimBottom: Int,
+    private val rim: Int,
+    private val key: Float,
+    private val bounce: Float,
     private val strokePx: Float,
     private val topRadius: Float,
     private val bottomRadius: Float,
@@ -40,7 +42,7 @@ class RimDrawable(
         val b = bottomRadius
         path.reset()
         path.addRoundRect(rect, floatArrayOf(t, t, t, t, b, b, b, b), Path.Direction.CW)
-        rimPaint.shader = rimShader(rect.top, rect.bottom, fade, rimTop, rimBottom)
+        rimPaint.shader = angularShader(rect.top, rect.bottom, fade, rim, key, bounce)
     }
 
     override fun draw(canvas: Canvas) {
@@ -54,13 +56,31 @@ class RimDrawable(
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
     companion object {
-        /** Luz de cima até [fade], nada no meio, brilho menor nos últimos [fade] de baixo. */
-        fun rimShader(top: Float, bottom: Float, fade: Float, rimTop: Int, rimBottom: Int): Shader {
+        private const val STEPS = 32
+        private const val SOFTNESS = 0.65f
+
+        // 1 em x = 0, caindo suave (cosseno) até 0 em x >= 1, como o glow() do AngularBorder
+        private fun glow(x: Float): Float =
+            if (x >= 1f) 0f else Math.pow((0.5 + 0.5 * Math.cos(Math.PI * x)), SOFTNESS.toDouble()).toFloat()
+
+        /**
+         * Degradê vertical da luz angular: em cada altura t, o maior entre a luz de cima
+         * (key · glow(t/spread)) e o reflexo de baixo (bounce · glow((1-t)/spread)).
+         */
+        fun angularShader(top: Float, bottom: Float, fade: Float, rim: Int, key: Float, bounce: Float): Shader {
             val h = (bottom - top).coerceAtLeast(1f)
-            val f = (fade / h).coerceIn(0.05f, 0.5f)
-            val clear = rimTop and 0x00FFFFFF
-            return LinearGradient(0f, top, 0f, bottom,
-                intArrayOf(rimTop, clear, clear, rimBottom), floatArrayOf(0f, f, 1f - f, 1f), Shader.TileMode.CLAMP)
+            val spread = (fade / h).coerceIn(0.05f, 1f)
+            val strength = (rim ushr 24) / 255f
+            val rgb = rim and 0x00FFFFFF
+            val colors = IntArray(STEPS + 1)
+            val stops = FloatArray(STEPS + 1)
+            for (i in 0..STEPS) {
+                val t = i / STEPS.toFloat()
+                val a = maxOf(key * glow(t / spread), bounce * glow((1f - t) / spread)) * strength
+                colors[i] = ((a * 255f).toInt().coerceIn(0, 255) shl 24) or rgb
+                stops[i] = t
+            }
+            return LinearGradient(0f, top, 0f, bottom, colors, stops, Shader.TileMode.CLAMP)
         }
     }
 

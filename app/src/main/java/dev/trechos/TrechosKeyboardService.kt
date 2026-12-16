@@ -429,8 +429,8 @@ class TrechosKeyboardService : InputMethodService() {
                 // painel com os cantos de cima arredondados, como uma folha que sobe da base
                 // aro de luz: forte no topo e some logo nas laterais; a base encosta na tela,
                 // então fica sem brilho (senão aparece uma linha embaixo da última fileira)
-                background = RimDrawable(BG, RIM_TOP, Color.TRANSPARENT, hairline().toFloat(),
-                    topRadius = dp(24).toFloat(), bottomRadius = 0f, fade = dp(36).toFloat())
+                background = RimDrawable(BG, RIM, key = 0.9f, bounce = 0f, strokePx = hairline().toFloat(),
+                    topRadius = dp(24).toFloat(), bottomRadius = 0f, fade = dp(48).toFloat())
             } else {
                 setBackgroundColor(BG)
             }
@@ -496,7 +496,7 @@ class TrechosKeyboardService : InputMethodService() {
     private fun floatingCard(board: View): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = RimDrawable(BG, RIM_TOP, RIM_BOTTOM, hairline().toFloat(),
+            background = RimDrawable(BG, RIM, key = 0.9f, bounce = 0.35f, strokePx = hairline().toFloat(),
                 topRadius = dp(18).toFloat(), bottomRadius = dp(18).toFloat(), fade = dp(56).toFloat())
             clipToOutline = true
             elevation = dp(8).toFloat()
@@ -3105,7 +3105,7 @@ class TrechosKeyboardService : InputMethodService() {
         hintFg = HINT_FG
         textSizePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
         radiusPx = dp(10).toFloat()
-        if (bg != 0) { borderColor = RIM_TOP; borderBottom = RIM_BOTTOM; borderPx = 0.75f * resources.displayMetrics.density }
+        if (bg != 0) { borderColor = RIM; borderPx = 0.75f * resources.displayMetrics.density }
         insetX = dp(3).toFloat()
         insetY = dp(4).toFloat()
         this.bold = bold
@@ -3356,8 +3356,7 @@ class TrechosKeyboardService : InputMethodService() {
         private var FG = 0
         private var HINT_FG = 0
         private var DIVIDER = 0
-        private var RIM_TOP = 0
-        private var RIM_BOTTOM = 0
+        private var RIM = 0
         private var LIGHT_THEME = false
 
         private fun applyTheme(t: KeyboardTheme) {
@@ -3366,7 +3365,7 @@ class TrechosKeyboardService : InputMethodService() {
             CELL_BG = t.cell; CELL_PRESSED = t.cellPressed
             PREVIEW_BG = t.preview; MENU_BG = t.menu; CHIP_BG = t.chip
             ACCENT_BG = t.primary; ACCENT_PRESSED = t.primaryPressed; ARMED_BG = t.armed
-            ACCENT = t.accent; FG = t.fg; HINT_FG = t.hintFg; DIVIDER = t.divider; RIM_TOP = t.rimTop; RIM_BOTTOM = t.rimBottom
+            ACCENT = t.accent; FG = t.fg; HINT_FG = t.hintFg; DIVIDER = t.divider; RIM = t.rim
             LIGHT_THEME = t.light
         }
 

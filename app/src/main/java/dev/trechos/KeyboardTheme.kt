@@ -35,9 +35,8 @@ data class KeyboardTheme(
     val fg: Int,
     val hintFg: Int,
     val divider: Int,
-    /** Aro de luz das teclas e do painel: forte em cima, some no meio, brilho menor embaixo. */
-    val rimTop: Int,
-    val rimBottom: Int,
+    /** Luz do contorno angular das teclas e do painel; o alfa é a força. */
+    val rim: Int,
 ) {
     companion object {
         private fun c(hex: String) = Color.parseColor(hex)
@@ -52,7 +51,7 @@ data class KeyboardTheme(
             primary = c("#3D5AFE"), primaryPressed = c("#3049D8"),
             armed = c("#1C2547"),
             accent = c("#8C9EFF"), fg = c("#FFFFFF"), hintFg = c("#A3A6AA"), divider = c("#2A2D30"),
-            rimTop = c("#30FFFFFF"), rimBottom = c("#10FFFFFF"),
+            rim = c("#40FFFFFF"),
         )
 
         val GRAFITE = KeyboardTheme(
@@ -65,7 +64,7 @@ data class KeyboardTheme(
             primary = c("#0A84FF"), primaryPressed = c("#3D9BFF"),
             armed = c("#33415A"),
             accent = c("#7FB6FF"), fg = c("#F2F2F4"), hintFg = c("#B8B8BE"), divider = c("#48484B"),
-            rimTop = c("#3AFFFFFF"), rimBottom = c("#12FFFFFF"),
+            rim = c("#4CFFFFFF"),
         )
 
         val CLARO = KeyboardTheme(
@@ -78,7 +77,7 @@ data class KeyboardTheme(
             primary = c("#3D5AFE"), primaryPressed = c("#3049D8"),
             armed = c("#C9D2FA"),
             accent = c("#304FFE"), fg = c("#17171A"), hintFg = c("#5C5C62"), divider = c("#B9BCC4"),
-            rimTop = c("#FFFFFFFF"), rimBottom = c("#66FFFFFF"),
+            rim = c("#FFFFFFFF"),
         )
 
         val ALL = listOf(AMOLED, GRAFITE, CLARO)

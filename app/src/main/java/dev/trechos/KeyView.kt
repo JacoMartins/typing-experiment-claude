@@ -35,9 +35,8 @@ class KeyView(context: Context) : View(context) {
     var textSizePx: Float = 0f
     var bold = false
     var radiusPx: Float = 0f
-    /** Aro fino da tecla: cor no topo e embaixo (degradê). borderPx = 0: sem aro. */
+    /** Contorno angular da tecla: cor da luz (o alfa é a força). borderPx = 0: sem contorno. */
     var borderColor: Int = 0
-    var borderBottom: Int = 0
     var borderPx: Float = 0f
     private var rimShaderH = -1f
     var iconSizePx: Int = 0
@@ -116,8 +115,8 @@ class KeyView(context: Context) : View(context) {
             borderPaint.strokeWidth = borderPx
             if (rimShaderH != rect.height()) {
                 rimShaderH = rect.height()
-                // luz de cima (metade de cima) e um brilho menor na base
-                borderPaint.shader = RimDrawable.rimShader(rect.top, rect.bottom, rect.height() * 0.3f, borderColor, borderBottom)
+                // luz angular de botão (AngularLight.Button: key .8, fill .25, spread .5)
+                borderPaint.shader = RimDrawable.angularShader(rect.top, rect.bottom, rect.height() * 0.5f, borderColor, 0.8f, 0.25f)
             }
             val half = borderPx / 2f
             edgeRect.set(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)
