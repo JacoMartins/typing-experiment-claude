@@ -31,8 +31,10 @@ class RimDrawable(
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill }
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = strokePx }
-    private val path = Path()
+    private val path = Path()        // contorno: recuado meio traço, para a linha caber inteira
+    private val fillPath = Path()    // fundo: até a borda exata, sem deixar fresta do app aparecer
     private val rect = RectF()
+    private val fillRect = RectF()
 
     override fun onBoundsChange(bounds: android.graphics.Rect) {
         super.onBoundsChange(bounds)
@@ -42,11 +44,14 @@ class RimDrawable(
         val b = bottomRadius
         path.reset()
         path.addRoundRect(rect, floatArrayOf(t, t, t, t, b, b, b, b), Path.Direction.CW)
+        fillRect.set(bounds)
+        fillPath.reset()
+        fillPath.addRoundRect(fillRect, floatArrayOf(t, t, t, t, b, b, b, b), Path.Direction.CW)
         rimPaint.shader = angularShader(rect.top, rect.bottom, fade, rim, key, bounce)
     }
 
     override fun draw(canvas: Canvas) {
-        canvas.drawPath(path, fillPaint)
+        canvas.drawPath(fillPath, fillPaint)
         canvas.drawPath(path, rimPaint)
     }
 
