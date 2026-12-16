@@ -1715,7 +1715,7 @@ class TrechosKeyboardService : InputMethodService() {
         pop(c, c.width / 2f, c.height / 2f, from = 0.9f, duration = 120)
         traceBubble?.let { b ->
             b.text = "✓ " + tag.replace(' ', '␣')
-            b.background = rounded(ACCENT_BG, dp(14).toFloat())
+            b.background = lit(ACCENT_BG, dp(14).toFloat())
             pop(b, b.width / 2f, b.height.toFloat(), from = 0.85f, duration = 120)
         }
     }
@@ -1741,7 +1741,7 @@ class TrechosKeyboardService : InputMethodService() {
         val label = (under?.tag as? String)?.replace(' ', '␣')
         if (!traceCommittedHere) {
             b.text = label ?: ""
-            b.background = rounded(PREVIEW_BG, dp(14).toFloat())
+            b.background = lit(PREVIEW_BG, dp(14).toFloat())
         }
         b.visibility = if (b.text.isNullOrEmpty()) View.INVISIBLE else View.VISIBLE
         val o = IntArray(2)
@@ -2027,7 +2027,7 @@ class TrechosKeyboardService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), 0, dp(16), 0)
             compoundDrawablePadding = dp(8)
-            background = rounded(CHIP_BG, dp(18).toFloat())
+            background = lit(CHIP_BG, dp(18).toFloat())
             val ic = getDrawable(R.drawable.ic_clipboard)!!.mutate().apply { setTint(ACCENT); setBounds(0, 0, dp(18), dp(18)) }
             setCompoundDrawables(ic, null, null, null)
             visibility = View.GONE
@@ -2077,7 +2077,7 @@ class TrechosKeyboardService : InputMethodService() {
         for ((tab, v) in tabViews) {
             val on = tab == panelTab
             v.setTextColor(if (on) Color.WHITE else HINT_FG)
-            v.background = if (on) rounded(ACCENT_BG, dp(17).toFloat()) else null
+            v.background = if (on) lit(ACCENT_BG, dp(17).toFloat()) else null
         }
         trashButton?.visibility = if (panelTab == PanelTab.COPIED) View.VISIBLE else View.INVISIBLE
     }
@@ -2243,7 +2243,7 @@ class TrechosKeyboardService : InputMethodService() {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
                 gravity = Gravity.CENTER
                 alpha = if (idx == emojiCategory) 1f else 0.5f
-                background = if (idx == emojiCategory) rounded(KEY_BG, dp(19).toFloat()) else null
+                background = if (idx == emojiCategory) lit(KEY_BG, dp(19).toFloat()) else null
                 setOnClickListener { v -> tap(v); emojiCategory = idx; showClipPanel() }
             }, LinearLayout.LayoutParams(dp(42), dp(38)).apply { setMargins(dp(1), 0, dp(1), 0) })
         }
@@ -2314,7 +2314,7 @@ class TrechosKeyboardService : InputMethodService() {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 gravity = Gravity.CENTER
                 setPadding(dp(22), 0, dp(22), 0)
-                background = rounded(ACCENT_BG, dp(22).toFloat())
+                background = lit(ACCENT_BG, dp(22).toFloat())
                 setOnClickListener { v -> tap(v); action() }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)).apply { topMargin = dp(16) })
         }
@@ -2366,6 +2366,8 @@ class TrechosKeyboardService : InputMethodService() {
                     layoutParams = android.widget.AbsListView.LayoutParams(android.widget.AbsListView.LayoutParams.MATCH_PARENT, cell)
                     background = rounded(KEY_BG, dp(14).toFloat())
                     clipToOutline = true
+                    // contorno de luz por cima da miniatura (no fundo, a imagem o cobriria)
+                    foreground = lit(Color.TRANSPARENT, dp(14).toFloat())
                 }
                 iv.tag = s.id
                 val cached = thumbs.get(s.id)
@@ -2463,7 +2465,7 @@ class TrechosKeyboardService : InputMethodService() {
         maxLines = 4
         ellipsize = TextUtils.TruncateAt.END
         setPadding(dp(12), dp(10), dp(10), dp(10))
-        background = pressable(KEY_BG)
+        background = litPressable(KEY_BG)
         if (item.pinned) {
             val pin = getDrawable(R.drawable.ic_pin)!!.mutate().apply { setTint(ACCENT); setBounds(0, 0, dp(16), dp(16)) }
             setCompoundDrawables(null, null, pin, null)
@@ -2494,7 +2496,7 @@ class TrechosKeyboardService : InputMethodService() {
         }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(MENU_BG, dp(16).toFloat())
+            background = lit(MENU_BG, dp(16).toFloat())
             elevation = dp(6).toFloat()
             setPadding(0, dp(6), 0, dp(6))
         }
@@ -2567,7 +2569,7 @@ class TrechosKeyboardService : InputMethodService() {
             setTextColor(FG)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
             gravity = Gravity.CENTER
-            background = rounded(PREVIEW_BG, dp(14).toFloat())
+            background = lit(PREVIEW_BG, dp(14).toFloat())
             elevation = dp(4).toFloat()
         }.also {
             // fora do apply: lá dentro, "overlay" seria a camada interna da própria TextView
@@ -2606,7 +2608,7 @@ class TrechosKeyboardService : InputMethodService() {
 
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(MENU_BG, dp(14).toFloat())
+            background = lit(MENU_BG, dp(14).toFloat())
             elevation = dp(6).toFloat()
             setPadding(pad, pad, pad, pad)
         }
@@ -3246,6 +3248,16 @@ class TrechosKeyboardService : InputMethodService() {
 
     private fun rounded(color: Int, radius: Float = dp(9).toFloat()) =
         GradientDrawable().apply { cornerRadius = radius; setColor(color) }
+
+    /** Fundo arredondado com o contorno de luz das teclas (cônico: luz fina em cima, reflexo embaixo). */
+    private fun lit(color: Int, radius: Float) = RimDrawable(color, RIM, key = 0.8f, bounce = 0.35f,
+        strokePx = 0.75f * resources.displayMetrics.density, topRadius = radius, bottomRadius = radius, fade = 0f)
+
+    /** [lit] que clareia ao apertar, como as teclas. */
+    private fun litPressable(color: Int, radius: Float = dp(12).toFloat()) = android.graphics.drawable.StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_pressed), lit(PRESSED_BG, radius))
+        addState(intArrayOf(), lit(color, radius))
+    }
 
     private fun pressable(color: Int, radius: Float = dp(12).toFloat()) = android.graphics.drawable.StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_pressed), rounded(PRESSED_BG, radius))
