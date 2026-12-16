@@ -47,7 +47,8 @@ class RimDrawable(
         fillRect.set(bounds)
         fillPath.reset()
         fillPath.addRoundRect(fillRect, floatArrayOf(t, t, t, t, b, b, b, b), Path.Direction.CW)
-        rimPaint.shader = angularShader(rect.top, rect.bottom, fade, rim, key, bounce)
+        rimPaint.shader = coneShader(rect.centerX(), rect.centerY(), rect.width(), rect.height(),
+            rim, key, bounce, TOP_SPREAD, BOTTOM_SPREAD)
     }
 
     override fun draw(canvas: Canvas) {
@@ -62,6 +63,37 @@ class RimDrawable(
 
     companion object {
         private const val STEPS = 32
+        /** Quanto da volta (0..1, do topo até embaixo) a luz de cima e o reflexo de baixo cobrem. */
+        const val TOP_SPREAD = 0.3f
+        const val BOTTOM_SPREAD = 0.45f
+        private const val CONE_STEPS = 128
+
+        /**
+         * Gradiente angular (cônico) uniforme: gira em volta do centro, mas o ângulo é medido
+         * como se a forma fosse quadrada. Assim a luz cai nos mesmos pontos (meio do topo,
+         * cantos, laterais) em qualquer tamanho: vírgula, espaço, Enter largo ou o painel.
+         */
+        fun coneShader(cx: Float, cy: Float, w: Float, h: Float, rim: Int, key: Float, bounce: Float,
+                       topSpread: Float, bottomSpread: Float): Shader {
+            val k = h / w.coerceAtLeast(1f)
+            val strength = (rim ushr 24) / 255f
+            val rgb = rim and 0x00FFFFFF
+            val colors = IntArray(CONE_STEPS + 1)
+            val stops = FloatArray(CONE_STEPS + 1)
+            for (i in 0..CONE_STEPS) {
+                val t = i / CONE_STEPS.toFloat()
+                // SweepGradient começa às 3 horas e gira no sentido horário (y para baixo)
+                val a = t * 2.0 * Math.PI
+                val dx = Math.cos(a) * k   // achata o x: a forma vira "quadrada"
+                val dy = Math.sin(a)
+                // 0 no topo (dy = -1), 1 embaixo
+                val d = (Math.atan2(Math.abs(dx), -dy) / Math.PI).toFloat()
+                val alpha = maxOf(key * glow(d / topSpread), bounce * glow((1f - d) / bottomSpread)) * strength
+                colors[i] = ((alpha * 255f).toInt().coerceIn(0, 255) shl 24) or rgb
+                stops[i] = t
+            }
+            return android.graphics.SweepGradient(cx, cy, colors, stops)
+        }
         private const val SOFTNESS = 0.65f
 
         // 1 em x = 0, caindo suave (cosseno) até 0 em x >= 1, como o glow() do AngularBorder

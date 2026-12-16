@@ -38,7 +38,7 @@ class KeyView(context: Context) : View(context) {
     /** Contorno angular da tecla: cor da luz (o alfa é a força). borderPx = 0: sem contorno. */
     var borderColor: Int = 0
     var borderPx: Float = 0f
-    private var rimShaderH = -1f
+    private val rimShaderRect = RectF()   // retângulo para o qual o gradiente foi feito
     var iconSizePx: Int = 0
 
     /** Recuo do desenho em relação à área de toque. */
@@ -113,10 +113,11 @@ class KeyView(context: Context) : View(context) {
             // tecla com contorno fino: preenchimento + traço por dentro da borda
             canvas.drawRoundRect(rect, radiusPx, radiusPx, bgPaint)
             borderPaint.strokeWidth = borderPx
-            if (rimShaderH != rect.height()) {
-                rimShaderH = rect.height()
-                // luz angular fina em cima (some em 35% da altura) e reflexo de baixo mais forte (0,35)
-                borderPaint.shader = RimDrawable.angularShader(rect.top, rect.bottom, rect.height() * 0.35f, borderColor, 0.8f, 0.35f)
+            if (rimShaderRect != rect) {
+                rimShaderRect.set(rect)
+                // luz angular (cônica uniforme): fina em cima, reflexo menor embaixo
+                borderPaint.shader = RimDrawable.coneShader(rect.centerX(), rect.centerY(), rect.width(), rect.height(),
+                    borderColor, 0.8f, 0.35f, RimDrawable.TOP_SPREAD, RimDrawable.BOTTOM_SPREAD)
             }
             val half = borderPx / 2f
             edgeRect.set(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)
