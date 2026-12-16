@@ -496,7 +496,7 @@ class TrechosKeyboardService : InputMethodService() {
     private fun floatingCard(board: View): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = RimDrawable(BG, RIM, key = 0.9f, bounce = 0.35f, strokePx = hairline().toFloat(),
+            background = RimDrawable(BG, RIM, key = 0.9f, bounce = 0.45f, strokePx = hairline().toFloat(),
                 topRadius = dp(18).toFloat(), bottomRadius = dp(18).toFloat(), fade = dp(56).toFloat())
             clipToOutline = true
             elevation = dp(8).toFloat()
@@ -3250,7 +3250,7 @@ class TrechosKeyboardService : InputMethodService() {
         GradientDrawable().apply { cornerRadius = radius; setColor(color) }
 
     /** Fundo arredondado com o contorno de luz das teclas (cônico: luz fina em cima, reflexo embaixo). */
-    private fun lit(color: Int, radius: Float) = RimDrawable(color, RIM, key = 0.8f, bounce = 0.35f,
+    private fun lit(color: Int, radius: Float) = RimDrawable(color, RIM, key = 0.8f, bounce = 0.45f,
         strokePx = 0.75f * resources.displayMetrics.density, topRadius = radius, bottomRadius = radius, fade = 0f)
 
     /** [lit] que clareia ao apertar, como as teclas. */

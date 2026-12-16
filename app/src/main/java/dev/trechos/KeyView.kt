@@ -117,7 +117,7 @@ class KeyView(context: Context) : View(context) {
                 rimShaderRect.set(rect)
                 // luz angular (cônica uniforme): fina em cima, reflexo menor embaixo
                 borderPaint.shader = RimDrawable.coneShader(rect.centerX(), rect.centerY(), rect.width(), rect.height(),
-                    borderColor, 0.8f, 0.35f, RimDrawable.TOP_SPREAD, RimDrawable.BOTTOM_SPREAD)
+                    borderColor, 0.8f, 0.45f, RimDrawable.TOP_SPREAD, RimDrawable.BOTTOM_SPREAD)
             }
             val half = borderPx / 2f
             edgeRect.set(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)
