@@ -430,7 +430,7 @@ class TrechosKeyboardService : InputMethodService() {
                 // aro de luz: forte no topo e some logo nas laterais; a base encosta na tela,
                 // então fica sem brilho (senão aparece uma linha embaixo da última fileira)
                 background = RimDrawable(BG, RIM, key = 0.9f, bounce = 0f, strokePx = hairline().toFloat(),
-                    topRadius = dp(24).toFloat(), bottomRadius = 0f, fade = dp(48).toFloat())
+                    topRadius = dp(24).toFloat(), bottomRadius = 0f, fade = dp(32).toFloat())
             } else {
                 setBackgroundColor(BG)
             }

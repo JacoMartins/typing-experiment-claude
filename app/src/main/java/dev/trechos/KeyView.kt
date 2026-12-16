@@ -115,8 +115,8 @@ class KeyView(context: Context) : View(context) {
             borderPaint.strokeWidth = borderPx
             if (rimShaderH != rect.height()) {
                 rimShaderH = rect.height()
-                // luz angular de botão (AngularLight.Button: key .8, fill .25, spread .5)
-                borderPaint.shader = RimDrawable.angularShader(rect.top, rect.bottom, rect.height() * 0.5f, borderColor, 0.8f, 0.25f)
+                // luz angular fina em cima (some em 35% da altura) e reflexo de baixo mais forte (0,35)
+                borderPaint.shader = RimDrawable.angularShader(rect.top, rect.bottom, rect.height() * 0.35f, borderColor, 0.8f, 0.35f)
             }
             val half = borderPx / 2f
             edgeRect.set(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)
