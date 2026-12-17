@@ -461,7 +461,7 @@ class TrechosKeyboardService : InputMethodService() {
         // faixa de frases do modelo, acima da barra de palavras (só com o modelo importado)
         phraseStrip = null
         if (phrasesOn && dev.trechos.phrase.PhraseModel.isInstalled(phraseDir())) {
-            column.addView(buildPhraseStrip(), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(PHRASE_H)).apply {
+            column.addView(buildPhraseStrip(), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 setMargins(-dp(4), 0, -dp(4), 0)
             })
         }
@@ -1857,7 +1857,11 @@ class TrechosKeyboardService : InputMethodService() {
     }
 
     private fun buildPhraseStrip(): LinearLayout {
-        val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        // cresce para uma segunda linha só quando a frase não cabe em uma
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(PHRASE_H)
+        }
         strip.addView(TextView(this).apply {
             text = "✦"
             setTextColor(ACCENT)
@@ -1867,9 +1871,11 @@ class TrechosKeyboardService : InputMethodService() {
         val tv = TextView(this).apply {
             setTextColor(FG)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER_VERTICAL
+            setLineSpacing(0f, 1.05f)
+            setPadding(0, dp(5), 0, dp(5))
         }
         // toque: aceita a próxima palavra; arrastar para a direita: a frase inteira
         var downX = 0f
@@ -1887,7 +1893,7 @@ class TrechosKeyboardService : InputMethodService() {
                 else -> true
             }
         }
-        strip.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        strip.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         val cycle = TextView(this).apply {
             setTextColor(HINT_FG)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -1924,6 +1930,8 @@ class TrechosKeyboardService : InputMethodService() {
         val ctx = ChatContext.latest(currentInputEditorInfo?.packageName)?.messages?.lastOrNull()?.text.orEmpty()
         val input = dev.trechos.phrase.PhraseAlign.modelInput(sentence, ctx)
         val gen = phraseGen
+        // as 3 palavras da barra (n-gramas): a frase que começa por uma delas sobe
+        val bar = words.take(3).map { phraseKey(it) }
         try {
             phraseExec.execute {
                 val m = phraseModel ?: return@execute
@@ -1937,12 +1945,18 @@ class TrechosKeyboardService : InputMethodService() {
                 val sugs = if (p == null) all.take(3) else all.withIndex().sortedByDescending { (rank, s) ->
                     val start = if (s.completes) before.trimEnd { !it.isWhitespace() } else "$before "
                     val fit = try { p.personalFit(start, s.newWords) } catch (_: Exception) { 0f }
-                    -rank + PHRASE_PERSONAL * fit
+                    val hit = s.newWords.firstOrNull()?.let { bar.indexOf(phraseKey(it)) } ?: -1
+                    val barBonus = if (hit < 0) 0f else PHRASE_BAR - 0.25f * hit
+                    -rank + PHRASE_PERSONAL * fit + barBonus
                 }.map { it.value }.take(3)
                 main.post { if (gen == phraseGen) showPhrase(sugs) }
             }
         } catch (_: Exception) {}
     }
+
+    /** Palavra comparável: minúscula, sem acento e sem pontuação. */
+    private fun phraseKey(w: String): String =
+        java.text.Normalizer.normalize(w.lowercase(), java.text.Normalizer.Form.NFD).filter { it.isLetterOrDigit() }
 
     private fun showPhrase(sugs: List<dev.trechos.phrase.PhraseAlign.Suggestion>) {
         phraseSugs = sugs
@@ -1976,7 +1990,10 @@ class TrechosKeyboardService : InputMethodService() {
         }
         val sb = android.text.SpannableStringBuilder()
         // o que você já escreveu, apagado (na forma do modelo: mostra se ele entendeu a abreviação)
-        val done = s.words.take(s.firstNew).joinToString(" ")
+        // (só as últimas palavras: o espaço fica para o que é novo)
+        val doneWords = s.words.take(s.firstNew)
+        val done = (if (doneWords.size > PHRASE_DONE_SHOWN) listOf("…") else emptyList<String>())
+            .plus(doneWords.takeLast(PHRASE_DONE_SHOWN)).joinToString(" ")
         if (done.isNotEmpty()) {
             sb.append(done).append(' ')
             sb.setSpan(android.text.style.ForegroundColorSpan(HINT_FG), 0, done.length, 0)
@@ -3335,6 +3352,8 @@ class TrechosKeyboardService : InputMethodService() {
 
         private const val BAR_H = 48
         private const val PHRASE_H = 36
+        private const val PHRASE_DONE_SHOWN = 3
+        private const val PHRASE_BAR = 1.5f
         private const val PHRASE_DIR = "frases"
         private const val PHRASE_DELAY_MS = 120L
         /** Peso do seu histórico ao reordenar as frases (1 posição do modelo ≈ 1/PESO de encaixe). */
