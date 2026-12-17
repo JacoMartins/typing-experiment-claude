@@ -129,6 +129,31 @@ class Predictor(val language: String = "pt") {
         addWord(word, count * weight * WORD_WEIGHT)
     }
 
+    /**
+     * Quanto [words], escritas depois de [textBefore], combinam com o que VOCÊ costuma escrever
+     * (memória pessoal: as mesmas palavras depois das mesmas 3, 2 ou 1 anteriores). 0 = nada a ver.
+     * Usado para reordenar as frases do modelo. Sem acento e sem pontuação na comparação.
+     */
+    fun personalFit(textBefore: String, words: List<String>): Float {
+        val store = userStore ?: return 0f
+        val h = parse(textBefore).history.toMutableList()
+        var score = 0f
+        for ((i, raw) in words.take(4).withIndex()) {
+            val w = raw.lowercase().filter { it.isLetter() }
+            if (w.isEmpty()) continue
+            val sw = strip(w)
+            var best = 0f
+            for (k in minOf(UserStore.MAX_ORDER, h.size) downTo 1) {
+                val c = store.followers(h.takeLast(k).joinToString(" "), 200)
+                    .entries.filter { strip(it.key) == sw }.sumOf { it.value.toDouble() }.toFloat()
+                if (c > 0f) { best = c * k; break }   // contexto mais longo vale mais
+            }
+            score += ln(1f + best) / (1 + i)          // as primeiras palavras pesam mais
+            h.add(w)
+        }
+        return score
+    }
+
     /** A palavra está no vocabulário (geral ou já aprendida). */
     fun isKnown(word: String) = freq.containsKey(word)
 

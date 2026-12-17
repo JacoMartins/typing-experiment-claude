@@ -1928,10 +1928,17 @@ class TrechosKeyboardService : InputMethodService() {
             phraseExec.execute {
                 val m = phraseModel ?: return@execute
                 val cands = try {
-                    m.generate(input, beams = 4, returns = 6, maxNew = 16, stop = { gen != phraseGen })
+                    m.generate(input, beams = 5, returns = 8, maxNew = 16, stop = { gen != phraseGen })
                 } catch (t: Throwable) { CrashLog.record(this, t); emptyList() }
                 if (gen != phraseGen) return@execute
-                val sugs = dev.trechos.phrase.PhraseAlign.suggestions(sentence, cands, 3)
+                // reordena pelo SEU histórico: sobe a frase com as palavras e sequências que você usa
+                val p = predictor
+                val all = dev.trechos.phrase.PhraseAlign.suggestions(sentence, cands, 8)
+                val sugs = if (p == null) all.take(3) else all.withIndex().sortedByDescending { (rank, s) ->
+                    val start = if (s.completes) before.trimEnd { !it.isWhitespace() } else "$before "
+                    val fit = try { p.personalFit(start, s.newWords) } catch (_: Exception) { 0f }
+                    -rank + PHRASE_PERSONAL * fit
+                }.map { it.value }.take(3)
                 main.post { if (gen == phraseGen) showPhrase(sugs) }
             }
         } catch (_: Exception) {}
@@ -3330,6 +3337,8 @@ class TrechosKeyboardService : InputMethodService() {
         private const val PHRASE_H = 36
         private const val PHRASE_DIR = "frases"
         private const val PHRASE_DELAY_MS = 120L
+        /** Peso do seu histórico ao reordenar as frases (1 posição do modelo ≈ 1/PESO de encaixe). */
+        private const val PHRASE_PERSONAL = 0.8f
         private val PHRASE_MARKER = Regex("<(\\w+)>(\\p{Punct}*)")
         private const val KEY_H = 60
         private const val NUM_H = 54
