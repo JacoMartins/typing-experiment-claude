@@ -48,7 +48,7 @@ import java.util.Locale
 private val MODE_NAMES = mapOf("QWERTY" to "QWERTY", "TRECHOS" to "Grade", "HIBRIDO" to "Híbrido", "FLUXO" to "Fluxo", "TRACO" to "Traço", "GLIFO" to "Glifos")
 private val SOURCE_NAMES = mapOf(
     Telemetry.LETTER to "Letras do QWERTY", Telemetry.STRIP to "Faixa de letras", Telemetry.TOKEN to "Tokens da grade",
-    Telemetry.FLOW to "Tokens do Traço", "fluxo" to "Tokens do Fluxo (antigo)", Telemetry.WORD to "Palavras da barra", Telemetry.SWIPE to "Swipe de palavras",
+    Telemetry.FLOW to "Tokens do Traço", "fluxo" to "Tokens do Fluxo (antigo)", Telemetry.WORD to "Palavras da barra", Telemetry.PHRASE to "Faixa de frases", Telemetry.SWIPE to "Swipe de palavras",
     Telemetry.ACCENT to "Acentos e símbolos", Telemetry.SPACE to "Espaço", Telemetry.PUNCT to "Pontuação",
     Telemetry.BACKSPACE to "Apagar", Telemetry.GLYPH to "Glifos desenhados",
 )

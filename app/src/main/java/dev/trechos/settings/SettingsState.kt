@@ -97,6 +97,63 @@ class SettingsState(private val context: Context) {
     fun updatePreview(v: Boolean) { preview = v; prefs.edit().putBoolean(Prefs.PREVIEW, v).apply() }
     fun updateLearn(v: Boolean) { learn = v; prefs.edit().putBoolean(Prefs.LEARN, v).apply() }
 
+    // ---- modelo de frases
+    var phrases by mutableStateOf(prefs.getBoolean(Prefs.PHRASES, true))
+        private set
+    fun updatePhrases(v: Boolean) { phrases = v; prefs.edit().putBoolean(Prefs.PHRASES, v).apply() }
+
+    private fun phraseDir() = File(context.filesDir, "frases")
+
+    /** "Instalado (117 MB)" / "Nenhum modelo importado" / andamento da importação. */
+    var phraseStatus by mutableStateOf(phraseStatusNow())
+        private set
+
+    private fun phraseStatusNow(): String =
+        if (dev.trechos.phrase.PhraseModel.isInstalled(phraseDir())) {
+            val mb = phraseDir().listFiles().orEmpty().sumOf { it.length() } / 1_000_000
+            "Instalado ($mb MB). Toque para trocar por outro."
+        } else "Nenhum modelo. Toque para importar o trechos-modelo-pt.zip."
+
+    /**
+     * Importa o zip exportado pelo caderno (pode vir do Drive, até sem ".zip" no nome).
+     * Só os arquivos que o teclado usa são extraídos; o modelo antigo só sai se o novo estiver completo.
+     */
+    fun importPhraseModel(uri: android.net.Uri) {
+        phraseStatus = "Importando…"
+        Thread {
+            val msg = try {
+                val tmp = File(context.filesDir, "frases.novo")
+                tmp.deleteRecursively(); tmp.mkdirs()
+                context.contentResolver.openInputStream(uri)!!.use { input ->
+                    java.util.zip.ZipInputStream(input.buffered()).use { z ->
+                        while (true) {
+                            val e = z.nextEntry ?: break
+                            val name = e.name.substringAfterLast('/')
+                            if (!e.isDirectory && name in dev.trechos.phrase.PhraseModel.FILES) {
+                                File(tmp, name).outputStream().use { z.copyTo(it) }
+                            }
+                        }
+                    }
+                }
+                if (!dev.trechos.phrase.PhraseModel.isInstalled(tmp)) {
+                    tmp.deleteRecursively()
+                    "Esse arquivo não tem o modelo (faltam ${dev.trechos.phrase.PhraseModel.FILES.filter { !File(tmp, it).isFile }.joinToString()})."
+                } else {
+                    // confere se o modelo abre antes de trocar
+                    dev.trechos.phrase.PhraseModel(tmp).use { it.generate("frase: oi | contexto: ", beams = 1, returns = 1, maxNew = 2) }
+                    phraseDir().deleteRecursively()
+                    tmp.renameTo(phraseDir())
+                    prefs.edit().putLong(Prefs.PHRASE_MODEL, System.currentTimeMillis()).apply()
+                    null
+                }
+            } catch (t: Throwable) {
+                CrashLog.record(context, t)
+                "Não deu para importar: ${t.message ?: t.javaClass.simpleName}"
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { phraseStatus = msg ?: phraseStatusNow() }
+        }.start()
+    }
+
     // ---- contexto das conversas (notificações)
     var chatContext by mutableStateOf(prefs.getBoolean(Prefs.CHAT_CONTEXT, true))
         private set

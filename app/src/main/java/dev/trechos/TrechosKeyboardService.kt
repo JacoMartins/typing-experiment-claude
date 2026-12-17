@@ -51,6 +51,19 @@ class TrechosKeyboardService : InputMethodService() {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
 
+    // ---- modelo de frases (fila própria: não atrasa as sugestões de palavra)
+    private val phraseExec = Executors.newSingleThreadExecutor()
+    @Volatile private var phraseModel: dev.trechos.phrase.PhraseModel? = null
+    @Volatile private var phraseStamp = -1L
+    @Volatile private var phraseGen = 0
+    private var phrasesOn = true
+    private var phraseStrip: LinearLayout? = null
+    private var phraseText: TextView? = null
+    private var phraseCycle: TextView? = null
+    private var phraseSugs: List<dev.trechos.phrase.PhraseAlign.Suggestion> = emptyList()
+    private var phraseIdx = 0
+    private val phraseRunnable = Runnable { runPhrase() }
+
     /** Um modelo por idioma, carregado só quando é usado. A memória pessoal é compartilhada. */
     private val predictors = java.util.concurrent.ConcurrentHashMap<String, Predictor>()
     @Volatile private var userStore: UserStore? = null
@@ -262,6 +275,8 @@ class TrechosKeyboardService : InputMethodService() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
         worker.shutdownNow()
         mediaWorker.shutdownNow()
+        phraseExec.execute { phraseModel?.close(); phraseModel = null }
+        phraseExec.shutdown()
         sqliteStore?.close()
         telemetry?.close()
         super.onDestroy()
@@ -379,6 +394,8 @@ class TrechosKeyboardService : InputMethodService() {
         pauseMs = prefs.getInt(Prefs.DWELL_MS, 220).coerceIn(100, 600).toLong()
         applyTheme(KeyboardTheme.byId(prefs.getString(Prefs.THEME, null)))
         autoToken = prefs.getBoolean(Prefs.AUTO_TOKEN, true)
+        phrasesOn = prefs.getBoolean(Prefs.PHRASES, true)
+        ensurePhraseModel()
         languages = (prefs.getString(Prefs.LANGUAGES, "pt,en") ?: "pt,en")
             .split(',').filter { it in LANGUAGE_FILES }.ifEmpty { listOf("pt") }
         val saved = prefs.getString(Prefs.LANGUAGE, languages.first()) ?: languages.first()
@@ -440,6 +457,13 @@ class TrechosKeyboardService : InputMethodService() {
                 setBackgroundColor(BG)
             }
             setPadding(dp(4), dp(4), dp(4), dp(8))
+        }
+        // faixa de frases do modelo, acima da barra de palavras (só com o modelo importado)
+        phraseStrip = null
+        if (phrasesOn && dev.trechos.phrase.PhraseModel.isInstalled(phraseDir())) {
+            column.addView(buildPhraseStrip(), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(PHRASE_H)).apply {
+                setMargins(-dp(4), 0, -dp(4), 0)
+            })
         }
         // sem fundo próprio: a barra é da mesma cor do painel (e não cobre os cantos arredondados)
         val barFrame = FrameLayout(this)
@@ -670,6 +694,7 @@ class TrechosKeyboardService : InputMethodService() {
         val wantGrid = gridShown || (mode == Mode.HIBRIDO && gridArmed)
         // relê o documento de vez em quando (o texto muda enquanto você escreve)
         if (refreshCount++ % 60 == 0) scanDocument()
+        schedulePhrase()
         bg {
             p.documentWords = documentWords   // lido aqui: a leitura do documento roda antes, na mesma fila
             val ws = p.completions(before, 3)
@@ -1802,6 +1827,199 @@ class TrechosKeyboardService : InputMethodService() {
         }
     }
 
+    // ---------------------------------------------------------------- faixa de frases (modelo)
+
+    private fun phraseDir() = File(filesDir, PHRASE_DIR)
+
+    /** Carrega (ou solta) o modelo de frases conforme a configuração e o último modelo importado. */
+    private fun ensurePhraseModel() {
+        val on = phrasesOn
+        val stamp = prefs.getLong(Prefs.PHRASE_MODEL, 0L)
+        try {
+            phraseExec.execute {
+                if (!on || !dev.trechos.phrase.PhraseModel.isInstalled(phraseDir())) {
+                    phraseModel?.close(); phraseModel = null; phraseStamp = -1L
+                    return@execute
+                }
+                if (phraseModel != null && phraseStamp == stamp) return@execute
+                phraseModel?.close(); phraseModel = null
+                try {
+                    phraseModel = dev.trechos.phrase.PhraseModel(phraseDir())
+                    phraseStamp = stamp
+                } catch (t: Throwable) {
+                    CrashLog.record(this, t)
+                }
+                main.post { schedulePhrase() }
+            }
+        } catch (_: Exception) {
+            // fila já encerrada (serviço sendo destruído)
+        }
+    }
+
+    private fun buildPhraseStrip(): LinearLayout {
+        val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        strip.addView(TextView(this).apply {
+            text = "✦"
+            setTextColor(ACCENT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.MATCH_PARENT))
+        val tv = TextView(this).apply {
+            setTextColor(FG)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        // toque: aceita a próxima palavra; arrastar para a direita: a frase inteira
+        var downX = 0f
+        tv.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = ev.x; true }
+                MotionEvent.ACTION_UP -> {
+                    val dx = ev.x - downX
+                    when {
+                        dx > dp(48) -> { tap(v); acceptPhrase(all = true) }
+                        kotlin.math.abs(dx) < dp(20) -> { tap(v); acceptPhrase(all = false) }
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+        strip.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        val cycle = TextView(this).apply {
+            setTextColor(HINT_FG)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            background = litPressable(FN_BG, dp(13).toFloat())
+            visibility = View.INVISIBLE
+            setOnClickListener { v ->
+                if (phraseSugs.size > 1) { tap(v); phraseIdx = (phraseIdx + 1) % phraseSugs.size; renderPhrase() }
+            }
+        }
+        strip.addView(cycle, LinearLayout.LayoutParams(dp(44), dp(26)).apply { setMargins(dp(6), 0, dp(10), 0) })
+        phraseStrip = strip
+        phraseText = tv
+        phraseCycle = cycle
+        renderPhrase()
+        return strip
+    }
+
+    /** Pede uma frase nova logo depois que a digitação para um instante (cada tecla cancela a anterior). */
+    private fun schedulePhrase() {
+        phraseGen++
+        main.removeCallbacks(phraseRunnable)
+        if (phraseStrip == null) return
+        main.postDelayed(phraseRunnable, PHRASE_DELAY_MS)
+    }
+
+    private fun runPhrase() {
+        val strip = phraseStrip ?: return
+        if (numeric || isPasswordField() || strip.visibility != View.VISIBLE) { showPhrase(emptyList()); return }
+        val before = textBefore()
+        val sentence = dev.trechos.phrase.PhraseAlign.currentSentence(before)
+        if (sentence.isBlank()) { showPhrase(emptyList()); return }
+        // contexto: a última mensagem recebida nesta conversa (notificações, só em memória)
+        val ctx = ChatContext.latest(currentInputEditorInfo?.packageName)?.messages?.lastOrNull()?.text.orEmpty()
+        val input = dev.trechos.phrase.PhraseAlign.modelInput(sentence, ctx)
+        val gen = phraseGen
+        try {
+            phraseExec.execute {
+                val m = phraseModel ?: return@execute
+                val cands = try {
+                    m.generate(input, beams = 4, returns = 6, maxNew = 16, stop = { gen != phraseGen })
+                } catch (t: Throwable) { CrashLog.record(this, t); emptyList() }
+                if (gen != phraseGen) return@execute
+                val sugs = dev.trechos.phrase.PhraseAlign.suggestions(sentence, cands, 3)
+                main.post { if (gen == phraseGen) showPhrase(sugs) }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun showPhrase(sugs: List<dev.trechos.phrase.PhraseAlign.Suggestion>) {
+        phraseSugs = sugs
+        phraseIdx = 0
+        renderPhrase()
+    }
+
+    /** Palavras novas da sugestão, com os marcadores resolvidos (<link> = link copiado); para no que não dá para preencher. */
+    private fun phraseNewWords(s: dev.trechos.phrase.PhraseAlign.Suggestion): List<String> {
+        val out = ArrayList<String>()
+        for (w in s.newWords) {
+            val m = PHRASE_MARKER.matchEntire(w)
+            if (m == null) { out.add(w); continue }
+            val fill = when (m.groupValues[1]) {
+                "link" -> lastClipText?.trim()?.takeIf { it.startsWith("http") && ' ' !in it }
+                else -> null
+            } ?: break
+            out.add(fill + m.groupValues[2])
+        }
+        return out
+    }
+
+    private fun renderPhrase() {
+        val tv = phraseText ?: return
+        val s = phraseSugs.getOrNull(phraseIdx)
+        val news = s?.let { phraseNewWords(it) }.orEmpty()
+        if (s == null || news.isEmpty()) {
+            tv.text = ""
+            phraseCycle?.visibility = View.INVISIBLE
+            return
+        }
+        val sb = android.text.SpannableStringBuilder()
+        // o que você já escreveu, apagado (na forma do modelo: mostra se ele entendeu a abreviação)
+        val done = s.words.take(s.firstNew).joinToString(" ")
+        if (done.isNotEmpty()) {
+            sb.append(done).append(' ')
+            sb.setSpan(android.text.style.ForegroundColorSpan(HINT_FG), 0, done.length, 0)
+        }
+        // a próxima palavra (a que um toque aceita) em negrito
+        val start = sb.length
+        sb.append(news[0])
+        sb.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, sb.length, 0)
+        if (news.size > 1) sb.append(' ').append(news.drop(1).joinToString(" "))
+        tv.text = sb
+        phraseCycle?.apply {
+            visibility = if (phraseSugs.size > 1) View.VISIBLE else View.INVISIBLE
+            text = "${phraseIdx + 1}/${phraseSugs.size}"
+        }
+    }
+
+    /** Escreve a próxima palavra da frase sugerida (ou a frase inteira). */
+    private fun acceptPhrase(all: Boolean) {
+        val s = phraseSugs.getOrNull(phraseIdx) ?: return
+        val news = phraseNewWords(s)
+        if (news.isEmpty()) return
+        val ic = currentInputConnection ?: return
+        val before = textBefore()
+        val take = if (all) news else news.take(1)
+        val text = take.joinToString(" ")
+        track(Telemetry.PHRASE, text.length + 1)
+        ic.beginBatchEdit()
+        var base = before
+        if (s.completes) {
+            // a palavra em andamento ("qu", "hj") é trocada pela da frase ("quase", "hoje")
+            var i = before.length
+            while (i > 0 && !before[i - 1].isWhitespace()) i--
+            ic.deleteSurroundingText(before.length - i, 0)
+            base = before.substring(0, i)
+        } else if (before.isNotEmpty() && !before.last().isWhitespace()) {
+            commit(" ")
+            base = "$before "
+        }
+        commit("$text ")
+        ic.endBatchEdit()
+        learnFrom(base + text + " ")
+        pieceStack.clear()
+        lastAutoSpace = true
+        // mostra já o resto da frase (o modelo confirma em seguida, com o texto novo)
+        val left = s.newWords.size - take.size
+        phraseSugs = if (left > 0 && !all) listOf(s.copy(firstNew = s.firstNew + take.size, completes = false)) else emptyList()
+        phraseIdx = 0
+        renderPhrase()
+    }
+
     // ---------------------------------------------------------------- barra de cima
 
     private fun buildBar(): LinearLayout {
@@ -1964,6 +2182,7 @@ class TrechosKeyboardService : InputMethodService() {
         hideOverlay()
         clipOpen = true
         barNormal.visibility = View.GONE
+        phraseStrip?.let { if (it.visibility == View.VISIBLE) it.visibility = View.INVISIBLE }
         barClip.visibility = View.VISIBLE
         animateIn(barClip, dy = 0f, duration = 160)
         showClipPanel(animated = true)
@@ -2554,6 +2773,11 @@ class TrechosKeyboardService : InputMethodService() {
         shiftView = null
         pageButton = null
         barNormal.visibility = if (numeric || clipOpen) View.GONE else View.VISIBLE
+        phraseStrip?.visibility = when {
+            numeric || mode == Mode.TRACO -> View.GONE
+            clipOpen -> View.INVISIBLE   // mantém a altura com o painel aberto
+            else -> View.VISIBLE
+        }
         hybridQwerty = null
         hybridGridView = null
         traceLetterKeys.clear()
@@ -3103,6 +3327,10 @@ class TrechosKeyboardService : InputMethodService() {
         private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
         private const val BAR_H = 48
+        private const val PHRASE_H = 36
+        private const val PHRASE_DIR = "frases"
+        private const val PHRASE_DELAY_MS = 120L
+        private val PHRASE_MARKER = Regex("<(\\w+)>(\\p{Punct}*)")
         private const val KEY_H = 60
         private const val NUM_H = 54
         private const val LONG_PRESS_MS = 350L

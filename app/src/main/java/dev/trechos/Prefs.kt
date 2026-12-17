@@ -58,6 +58,10 @@ object Prefs {
     const val CHAT_CONTEXT = "contexto_conversas"
     const val CHAT_APPS = "contexto_apps"
 
+    /** Faixa de frases do modelo ligada, e quando o modelo foi importado (o teclado recarrega). */
+    const val PHRASES = "frases_modelo"
+    const val PHRASE_MODEL = "frases_modelo_importado"
+
     /** Faxina única das palavras aprendidas por engano já foi feita (+ idioma, ex.: "vocab_limpo_pt"). */
     const val VOCAB_CLEANED = "vocab_limpo_"
 
@@ -68,7 +72,7 @@ object Prefs {
     const val RECENT_EMOJIS = "emojis_recentes"
 
     /** Preferências que mudam o layout do teclado (exigem recriar a View). */
-    val LAYOUT_KEYS = setOf(HEIGHT, LAYOUT, FLOAT_WIDTH, PREVIEW, THEME)
+    val LAYOUT_KEYS = setOf(HEIGHT, LAYOUT, FLOAT_WIDTH, PREVIEW, THEME, PHRASES, PHRASE_MODEL)
 
     fun of(context: Context): SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 }

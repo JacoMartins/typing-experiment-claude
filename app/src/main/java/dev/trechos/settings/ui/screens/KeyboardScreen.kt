@@ -21,6 +21,7 @@ import icons.regular.Keyboard
 import dev.trechos.settings.SettingsState
 import dev.trechos.settings.ui.components.Header
 import dev.trechos.settings.ui.components.KeyboardPreview
+import dev.trechos.settings.ui.components.NavigationRow
 import dev.trechos.settings.ui.components.OptionRow
 import dev.trechos.settings.ui.components.ScreenComponent
 import dev.trechos.settings.ui.components.SectionTitle
@@ -105,6 +106,20 @@ fun KeyboardScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier =
                     "Desligado, o toque escreve a letra e a grade abre para você escolher.",
                 checked = state.autoToken, onChange = state::updateAutoToken
             )
+
+            SectionTitle("Frases (modelo no aparelho)")
+            val importar = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+            ) { uri -> if (uri != null) state.importPhraseModel(uri) }
+            SwitchRow(
+                PhIcons.Regular.Rows, "Sugestão de frases",
+                "Uma faixa acima das palavras completa a frase. Toque: escreve a próxima palavra. " +
+                    "Arraste para a direita: a frase inteira. O botão 1/3 troca a sugestão.",
+                checked = state.phrases, onChange = state::updatePhrases
+            )
+            NavigationRow(PhIcons.Regular.Keyboard, "Modelo de frases", state.phraseStatus) {
+                importar.launch(arrayOf("*/*"))
+            }
 
             SectionTitle("Gestos")
             SwitchRow(

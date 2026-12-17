@@ -17,6 +17,8 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "0.2"
+        // o ONNX Runtime traz bibliotecas nativas para cada processador: só os de celular
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     buildTypes {
@@ -45,5 +47,7 @@ dependencies {
     implementation(libs.haze)
     implementation(libs.haze.glass)
     implementation(libs.phosphor.compose)
+    // modelo de frases rodando no aparelho
+    implementation(libs.onnxruntime.android)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
