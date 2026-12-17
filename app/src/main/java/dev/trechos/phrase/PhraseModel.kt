@@ -27,6 +27,8 @@ class PhraseModel(dir: File) : Closeable {
     private val encoder = env.createSession(File(dir, "encoder_model.onnx").path, opts)
     private val decoder = env.createSession(File(dir, "decoder_model.onnx").path, opts)
     val sp = SentencePiece.load(File(dir, "vocab.tsv"))
+    /** Treinado com as palavras da barra na entrada ("| barra: a b c")? */
+    val usesBar = File(dir, FEATURES).let { it.isFile && "barra" in it.readText() }
 
     class Encoded(val hidden: FloatArray, val len: Int, val dim: Int)
 
@@ -153,6 +155,8 @@ class PhraseModel(dir: File) : Closeable {
     companion object {
         const val LENGTH_PENALTY = 1.0f
         val FILES = listOf("encoder_model.onnx", "decoder_model.onnx", "vocab.tsv")
+        /** Opcional: o que o modelo sabe usar além do básico (uma palavra por linha, ex.: "barra"). */
+        const val FEATURES = "recursos.txt"
         fun isInstalled(dir: File) = FILES.all { File(dir, it).isFile }
     }
 }

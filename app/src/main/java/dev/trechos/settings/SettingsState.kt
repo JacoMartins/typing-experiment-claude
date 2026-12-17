@@ -129,7 +129,7 @@ class SettingsState(private val context: Context) {
                         while (true) {
                             val e = z.nextEntry ?: break
                             val name = e.name.substringAfterLast('/')
-                            if (!e.isDirectory && name in dev.trechos.phrase.PhraseModel.FILES) {
+                            if (!e.isDirectory && (name in dev.trechos.phrase.PhraseModel.FILES || name == dev.trechos.phrase.PhraseModel.FEATURES)) {
                                 File(tmp, name).outputStream().use { z.copyTo(it) }
                             }
                         }

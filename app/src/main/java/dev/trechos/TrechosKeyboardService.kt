@@ -1928,13 +1928,15 @@ class TrechosKeyboardService : InputMethodService() {
         if (sentence.isBlank()) { showPhrase(emptyList()); return }
         // contexto: a última mensagem recebida nesta conversa (notificações, só em memória)
         val ctx = ChatContext.latest(currentInputEditorInfo?.packageName)?.messages?.lastOrNull()?.text.orEmpty()
-        val input = dev.trechos.phrase.PhraseAlign.modelInput(sentence, ctx)
         val gen = phraseGen
-        // as 3 palavras da barra (n-gramas): a frase que começa por uma delas sobe
-        val bar = words.take(3).map { phraseKey(it) }
+        // as 3 palavras da barra (n-gramas): vão na entrada (se o modelo foi treinado com elas)
+        // e a frase que começa por uma delas sobe
+        val barWords = words.take(3)
+        val bar = barWords.map { phraseKey(it) }
         try {
             phraseExec.execute {
                 val m = phraseModel ?: return@execute
+                val input = dev.trechos.phrase.PhraseAlign.modelInput(sentence, ctx, if (m.usesBar) barWords else emptyList())
                 val cands = try {
                     m.generate(input, beams = 5, returns = 8, maxNew = 16, stop = { gen != phraseGen })
                 } catch (t: Throwable) { CrashLog.record(this, t); emptyList() }
