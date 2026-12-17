@@ -36,9 +36,9 @@ object PhraseAlign {
     }
 
     /** A entrada do modelo, no formato do treino: palavras sem acento e em minúsculas. */
-    fun modelInput(sentence: String, context: String, bar: List<String> = emptyList()): String {
+    fun modelInput(sentence: String, context: String, bar: List<String> = emptyList(), contextWords: Int = 12): String {
         val words = WORD.findAll(strip(sentence).lowercase()).map { it.value }.toList().takeLast(16)
-        val ctx = context.split(Regex("\\s+")).filter { it.isNotEmpty() }.takeLast(12).joinToString(" ")
+        val ctx = context.split(Regex("\\s+")).filter { it.isNotEmpty() }.takeLast(contextWords).joinToString(" ")
         // as palavras da barra (n-gramas): só para modelos treinados com elas (recursos.txt com "barra")
         val b = bar.map { norm(it) }.filter { it.isNotEmpty() }.distinct().take(3)
         val barPart = if (b.isEmpty()) "" else " | barra: ${b.joinToString(" ")}"

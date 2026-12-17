@@ -1927,7 +1927,10 @@ class TrechosKeyboardService : InputMethodService() {
         val sentence = dev.trechos.phrase.PhraseAlign.currentSentence(before)
         if (sentence.isBlank()) { showPhrase(emptyList()); return }
         // contexto: a última mensagem recebida nesta conversa (notificações, só em memória)
-        val ctx = ChatContext.latest(currentInputEditorInfo?.packageName)?.messages?.lastOrNull()?.text.orEmpty()
+        val msgs = ChatContext.latest(currentInputEditorInfo?.packageName)?.messages.orEmpty()
+        val lastMsg = msgs.lastOrNull()?.text.orEmpty()
+        // modelos novos: as 3 últimas mensagens, separadas por " / " (como no treino)
+        val convo = msgs.takeLast(3).joinToString(" / ") { it.text.replace('\n', ' ') }
         val gen = phraseGen
         // as 3 palavras da barra (n-gramas): vão na entrada (se o modelo foi treinado com elas)
         // e a frase que começa por uma delas sobe
@@ -1936,7 +1939,9 @@ class TrechosKeyboardService : InputMethodService() {
         try {
             phraseExec.execute {
                 val m = phraseModel ?: return@execute
-                val input = dev.trechos.phrase.PhraseAlign.modelInput(sentence, ctx, if (m.usesBar) barWords else emptyList())
+                val input = dev.trechos.phrase.PhraseAlign.modelInput(sentence,
+                    if (m.usesConversation) convo else lastMsg, if (m.usesBar) barWords else emptyList(),
+                    contextWords = if (m.usesConversation) 24 else 12)
                 val cands = try {
                     m.generate(input, beams = 5, returns = 8, maxNew = 16, stop = { gen != phraseGen })
                 } catch (t: Throwable) { CrashLog.record(this, t); emptyList() }

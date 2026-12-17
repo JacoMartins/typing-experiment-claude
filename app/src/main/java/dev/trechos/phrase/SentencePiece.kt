@@ -93,11 +93,12 @@ class SentencePiece(pieces: List<Pair<String, Float>>, val spSize: Int) {
             var spSize = -1
             f.bufferedReader().useLines { lines ->
                 for (line in lines) {
-                    val tab = line.lastIndexOf('\t')
-                    val p = if (tab >= 0) line.substring(0, tab) else line
-                    val sc = if (tab >= 0) line.substring(tab + 1).toFloatOrNull() ?: 0f else 0f
+                    // "pedaço<TAB>nota" ou, nos tokens extras, "token<TAB>0<TAB>extra"
+                    val cols = line.split('\t')
+                    val p = cols[0]
+                    val sc = cols.getOrNull(1)?.toFloatOrNull() ?: 0f
                     // depois dos pedaços do SentencePiece vêm os <extra_id_*> e os marcadores (<link>...)
-                    if (spSize < 0 && p.startsWith("<extra_id_")) spSize = list.size
+                    if (spSize < 0 && (p.startsWith("<extra_id_") || cols.getOrNull(2) == "extra")) spSize = list.size
                     list.add(p to sc)
                 }
             }

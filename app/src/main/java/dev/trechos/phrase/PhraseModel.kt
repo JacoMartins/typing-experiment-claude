@@ -27,8 +27,11 @@ class PhraseModel(dir: File) : Closeable {
     private val encoder = env.createSession(File(dir, "encoder_model.onnx").path, opts)
     private val decoder = env.createSession(File(dir, "decoder_model.onnx").path, opts)
     val sp = SentencePiece.load(File(dir, "vocab.tsv"))
+    private val features = File(dir, FEATURES).let { f -> if (f.isFile) f.readLines().map { it.trim() }.toSet() else emptySet() }
     /** Treinado com as palavras da barra na entrada ("| barra: a b c")? */
-    val usesBar = File(dir, FEATURES).let { it.isFile && "barra" in it.readText() }
+    val usesBar = "barra" in features
+    /** Treinado com as últimas mensagens da conversa ("a / b / c") como contexto, em vez de só a última? */
+    val usesConversation = "conversa" in features
 
     class Encoded(val hidden: FloatArray, val len: Int, val dim: Int)
 
