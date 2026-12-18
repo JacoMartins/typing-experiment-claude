@@ -77,13 +77,17 @@ class PhraseModel(dir: File) : Closeable {
         }
     }
 
-    class Hyp(val ids: IntArray, val score: Float)
+    class Hyp(val ids: IntArray, val score: Float, val words: Int = 0)
+
+    /** Pedaços que começam palavra ("▁casa") e marcadores: para contar palavras sem decodificar. */
+    private val startsWord = BooleanArray(sp.size) { sp.piece(it).startsWith("▁") || it >= sp.spSize }
 
     /**
      * Busca em feixe. Devolve até [returns] frases, da mais provável para a menos.
      * [stop] é consultado a cada passo: se virar true (o usuário já digitou outra coisa), para.
+     * [minWords]: a frase não pode terminar antes de ter tantas palavras (o fim fica proibido até lá).
      */
-    fun generate(input: String, beams: Int = 4, returns: Int = 4, maxNew: Int = 16,
+    fun generate(input: String, beams: Int = 4, returns: Int = 4, maxNew: Int = 16, minWords: Int = 0,
                  stop: () -> Boolean = { false }): List<String> {
         val enc = encode(sp.encode(input))
         var live = listOf(Hyp(intArrayOf(SentencePiece.PAD), 0f))
@@ -95,9 +99,13 @@ class PhraseModel(dir: File) : Closeable {
             val cands = ArrayList<Hyp>()
             for ((bi, h) in live.withIndex()) {
                 val lp = logSoftmax(logits[bi], sp.size)
+                if (h.words < minWords) lp[SentencePiece.EOS] = Float.NEGATIVE_INFINITY
                 // os 2×beams melhores tokens desta hipótese
                 val top = topK(lp, beams * 2)
-                for (tok in top) cands.add(Hyp(h.ids + tok, h.score + lp[tok]))
+                for (tok in top) {
+                    if (lp[tok] == Float.NEGATIVE_INFINITY) continue
+                    cands.add(Hyp(h.ids + tok, h.score + lp[tok], h.words + if (startsWord[tok]) 1 else 0))
+                }
             }
             cands.sortByDescending { it.score }
             val next = ArrayList<Hyp>()

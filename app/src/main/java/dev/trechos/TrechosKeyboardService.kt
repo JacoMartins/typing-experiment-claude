@@ -1942,13 +1942,18 @@ class TrechosKeyboardService : InputMethodService() {
                 val input = dev.trechos.phrase.PhraseAlign.modelInput(sentence,
                     if (m.usesConversation) convo else lastMsg, if (m.usesBar) barWords else emptyList(),
                     contextWords = if (m.usesConversation) 24 else 12)
+                // pelo menos PHRASE_MIN_NEW palavras além das digitadas (a frase só acaba quando você põe o ponto);
+                // o limite de pedaços cresce com o que já foi digitado (o modelo reescreve a frase inteira)
+                val typedN = PHRASE_WORD.findAll(sentence).count().coerceAtMost(16)
                 val cands = try {
-                    m.generate(input, beams = 5, returns = 8, maxNew = 16, stop = { gen != phraseGen })
+                    m.generate(input, beams = 5, returns = 8, maxNew = (typedN * 2 + 14).coerceAtMost(44),
+                        minWords = typedN + PHRASE_MIN_NEW, stop = { gen != phraseGen })
                 } catch (t: Throwable) { CrashLog.record(this, t); emptyList() }
                 if (gen != phraseGen) return@execute
                 // reordena pelo SEU histórico: sobe a frase com as palavras e sequências que você usa
                 val p = predictor
                 val all = dev.trechos.phrase.PhraseAlign.suggestions(sentence, cands, 8)
+                    .map { noFinalPeriod(it) }.filter { it.newWords.isNotEmpty() }
                 val sugs = if (p == null) all.take(3) else all.withIndex().sortedByDescending { (rank, s) ->
                     val start = if (s.completes) before.trimEnd { !it.isWhitespace() } else "$before "
                     val fit = try { p.personalFit(start, s.newWords) } catch (_: Exception) { 0f }
@@ -1959,6 +1964,14 @@ class TrechosKeyboardService : InputMethodService() {
                 main.post { if (gen == phraseGen) showPhrase(sugs) }
             }
         } catch (_: Exception) {}
+    }
+
+    /** Sem o ponto final: quem encerra a frase é você ("?" e "!" ficam). */
+    private fun noFinalPeriod(s: dev.trechos.phrase.PhraseAlign.Suggestion): dev.trechos.phrase.PhraseAlign.Suggestion {
+        val last = s.words.lastOrNull() ?: return s
+        if (s.words.size <= s.firstNew || !last.endsWith(".") || last.endsWith("..")) return s
+        val cut = last.trimEnd('.')
+        return s.copy(words = if (cut.isEmpty()) s.words.dropLast(1) else s.words.dropLast(1) + cut)
     }
 
     /** Palavra comparável: minúscula, sem acento e sem pontuação. */
@@ -3361,6 +3374,8 @@ class TrechosKeyboardService : InputMethodService() {
         private const val PHRASE_H = 36
         private const val PHRASE_DONE_SHOWN = 3
         private const val PHRASE_BAR = 1.5f
+        private const val PHRASE_MIN_NEW = 3
+        private val PHRASE_WORD = Regex("[\\p{L}\\p{N}']+")
         private const val PHRASE_DIR = "frases"
         private const val PHRASE_DELAY_MS = 120L
         /** Peso do seu histórico ao reordenar as frases (1 posição do modelo ≈ 1/PESO de encaixe). */
