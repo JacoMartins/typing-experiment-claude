@@ -6,6 +6,11 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
+    <!-- Só para o experimento "Teste do olhar" (Ajustes → Experimentos): a câmera funciona
+         apenas com aquela tela aberta e as imagens não são salvas nem enviadas -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+
     <application
         android:allowBackup="false"
         android:label="@string/app_name"
@@ -21,6 +26,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Experimento: escolher entre 3 alvos só com o olhar -->
+        <activity
+            android:name=".OlharActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
 
         <!-- Pede a permissão dos prints pelo teclado (tela invisível) -->
         <activity

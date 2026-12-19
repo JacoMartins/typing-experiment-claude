@@ -162,6 +162,13 @@ fun KeyboardScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier =
             SwitchRow(PhIcons.Regular.HandTap, "Prévia da tecla", "Mostra a letra grande acima do dedo.",
                 checked = state.preview, onChange = state::updatePreview)
 
+            SectionTitle("Experimentos")
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            NavigationRow(PhIcons.Regular.FrameCorners, "Teste do olhar",
+                "Experimental: escolher entre 3 alvos só olhando (usa a câmera só nessa tela)") {
+                ctx.startActivity(android.content.Intent(ctx, dev.trechos.OlharActivity::class.java))
+            }
+
             // espaço da pílula DENTRO da rolagem (como o contentPadding da IconsScreen do OneDepth):
             // assim o último item consegue subir acima da barra de navegação
             Spacer(Modifier.height(Spacing.md + bottomPadding))

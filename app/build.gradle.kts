@@ -30,6 +30,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    // o modelo do rosto (.task) vai no APK como está (já é compactado)
+    androidResources { noCompress += listOf("task") }
     buildFeatures {
         compose = true
     }
@@ -49,5 +51,10 @@ dependencies {
     implementation(libs.phosphor.compose)
     // modelo de frases rodando no aparelho
     implementation(libs.onnxruntime.android)
+    // experimento do olhar (Ajustes → Experimentos): câmera + detector de rosto, tudo no aparelho
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
+    implementation(libs.mediapipe.tasks.vision)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
