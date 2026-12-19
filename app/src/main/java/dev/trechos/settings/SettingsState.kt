@@ -102,6 +102,12 @@ class SettingsState(private val context: Context) {
         private set
     fun updatePhrases(v: Boolean) { phrases = v; prefs.edit().putBoolean(Prefs.PHRASES, v).apply() }
 
+    /** Experimento: escolher a frase da faixa com o olhar (precisa da calibração do Teste do olhar). */
+    var gaze by mutableStateOf(prefs.getBoolean(dev.trechos.gaze.GazeCore.PREF_ON, false))
+    fun updateGaze(v: Boolean) { gaze = v; prefs.edit().putBoolean(dev.trechos.gaze.GazeCore.PREF_ON, v).apply() }
+    /** Relido quando a tela volta (a calibração é feita na tela de teste). */
+    val gazeCalibrated get() = resumeTick >= 0 && dev.trechos.gaze.GazeCore.loadCalibration(prefs) != null
+
     private fun phraseDir() = File(context.filesDir, "frases")
 
     /** "Instalado (117 MB)" / "Nenhum modelo importado" / andamento da importação. */

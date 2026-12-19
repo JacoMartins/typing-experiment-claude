@@ -168,6 +168,14 @@ fun KeyboardScreen(state: SettingsState, bottomPadding: Dp, modifier: Modifier =
                 "Experimental: escolher entre 3 alvos só olhando (usa a câmera só nessa tela)") {
                 ctx.startActivity(android.content.Intent(ctx, dev.trechos.OlharActivity::class.java))
             }
+            SwitchRow(
+                PhIcons.Regular.Rows, "Escolher frase com o olhar",
+                if (state.gazeCalibrated) "Com o teclado aberto, olhar para a esquerda, o centro ou a direita escolhe " +
+                    "a 1ª, 2ª ou 3ª frase da faixa; uma piscada longa escreve a frase. Usa a câmera frontal só " +
+                    "enquanto o teclado está aberto (nunca em senhas); nada é salvo."
+                else "Calibre antes no Teste do olhar (acima).",
+                checked = state.gaze && state.gazeCalibrated, onChange = state::updateGaze
+            )
 
             // espaço da pílula DENTRO da rolagem (como o contentPadding da IconsScreen do OneDepth):
             // assim o último item consegue subir acima da barra de navegação

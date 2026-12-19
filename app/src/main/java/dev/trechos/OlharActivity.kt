@@ -27,9 +27,8 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import com.google.mediapipe.framework.image.BitmapImageBuilder
-import com.google.mediapipe.tasks.core.BaseOptions
-import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
+import dev.trechos.gaze.GazeCore
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -63,9 +62,8 @@ class OlharActivity : ComponentActivity() {
     private var blinkSince = 0L
     private var longBlinks = 0
 
-    // calibração: média de cada alvo e o desvio típico de cada medida
-    private var centers: Array<FloatArray>? = null
-    private var spread = floatArrayOf(1f, 1f, 1f)
+    // calibração (guardada: o teclado usa a mesma para escolher frases com o olhar)
+    private var calibration: GazeCore.Calibration? = null
 
     private var phase = Phase.IDLE
     private var phaseStep = 0
@@ -83,6 +81,8 @@ class OlharActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(buildUi())
+        calibration = GazeCore.loadCalibration(Prefs.of(this))
+        testBtn.isEnabled = calibration != null
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else {
@@ -167,15 +167,9 @@ class OlharActivity : ComponentActivity() {
 
     private fun startCamera() {
         try {
-            val opts = FaceLandmarker.FaceLandmarkerOptions.builder()
-                .setBaseOptions(BaseOptions.builder().setModelAssetPath(MODEL).build())
-                .setRunningMode(RunningMode.LIVE_STREAM)
-                .setNumFaces(1)
-                .setOutputFaceBlendshapes(true)
-                .setResultListener { r: FaceLandmarkerResult, _ -> runOnUiThread { onFace(r) } }
-                .setErrorListener { e -> runOnUiThread { status.text = "Erro no detector: ${e.message}" } }
-                .build()
-            landmarker = FaceLandmarker.createFromOptions(this, opts)
+            landmarker = GazeCore.createLandmarker(this,
+                onResult = { r -> runOnUiThread { onFace(r) } },
+                onError = { m -> runOnUiThread { status.text = "Erro no detector: $m" } })
         } catch (t: Throwable) {
             CrashLog.record(this, t)
             status.text = "O detector de rosto não abriu: ${t.message}"
@@ -207,16 +201,7 @@ class OlharActivity : ComponentActivity() {
     private fun analyze(proxy: ImageProxy) {
         val lm = landmarker
         if (lm == null) { proxy.close(); return }
-        val bmp: Bitmap
-        val rot: Int
-        try {
-            bmp = proxy.toBitmap()
-            rot = proxy.imageInfo.rotationDegrees
-        } finally {
-            proxy.close()
-        }
-        val up = if (rot == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height,
-            Matrix().apply { postRotate(rot.toFloat()) }, true)
+        val up = GazeCore.uprightBitmap(proxy)
         var ts = SystemClock.uptimeMillis()
         if (ts <= lastTs) ts = lastTs + 1
         lastTs = ts
@@ -224,38 +209,23 @@ class OlharActivity : ComponentActivity() {
     }
 
     private fun onFace(r: FaceLandmarkerResult) {
-        val faces = r.faceLandmarks()
-        if (faces.isEmpty() || faces[0].size < 478) {
+        val smp = GazeCore.sample(r)
+        if (smp == null) {
             status.text = "Rosto não encontrado (ilumine o rosto e segure o celular de frente)."
             paintZones(-1)
             return
         }
-        val p = faces[0]
-        val shapes = r.faceBlendshapes().orElse(null)?.firstOrNull()?.associate { it.categoryName() to it.score() } ?: emptyMap()
-        fun s(n: String) = shapes[n] ?: 0f
         val now = SystemClock.uptimeMillis()
-
         // piscada: com os olhos fechados as medidas não valem
-        val blink = (s("eyeBlinkLeft") + s("eyeBlinkRight")) / 2f
-        if (blink > 0.5f) {
+        if (smp.blink > GazeCore.BLINK) {
             if (blinkSince == 0L) blinkSince = now
             status.text = "Olhos fechados…"
             return
         }
         if (blinkSince != 0L && now - blinkSince >= 400) longBlinks++
         blinkSince = 0L
-
-        // íris dentro do olho (0 = canto esquerdo da imagem, 1 = direito), média dos dois olhos
-        fun ratio(iris: Int, a: Int, b: Int): Float {
-            val w = p[b].x() - p[a].x()
-            return if (kotlin.math.abs(w) < 1e-4f) 0.5f else (p[iris].x() - p[a].x()) / w
-        }
-        val iris = (ratio(468, 33, 133) + ratio(473, 362, 263)) / 2f
-        val look = (s("eyeLookOutRight") + s("eyeLookInLeft")) - (s("eyeLookOutLeft") + s("eyeLookInRight"))
-        val cheekW = p[454].x() - p[234].x()
-        val head = if (kotlin.math.abs(cheekW) < 1e-4f) 0.5f else (p[1].x() - p[234].x()) / cheekW
-        val raw = floatArrayOf(iris, look, head)
-        val f = feat?.let { old -> FloatArray(3) { old[it] + SMOOTH * (raw[it] - old[it]) } } ?: raw
+        val raw = smp.feat
+        val f = feat?.let { old -> FloatArray(3) { old[it] + GazeCore.SMOOTH * (raw[it] - old[it]) } } ?: raw
         feat = f
 
         val guess = classify(f)
@@ -267,17 +237,7 @@ class OlharActivity : ComponentActivity() {
 
     // ------------------------------------------------------------------ calibração e teste
 
-    private fun classify(f: FloatArray): Int {
-        val c = centers ?: return -1
-        var best = -1
-        var bestD = Float.MAX_VALUE
-        for (z in 0 until 3) {
-            var d = 0f
-            for (k in 0 until 3) { val v = (f[k] - c[z][k]) / spread[k]; d += v * v }
-            if (d < bestD) { bestD = d; best = z }
-        }
-        return best
-    }
+    private fun classify(f: FloatArray): Int = calibration?.classify(f) ?: -1
 
     private fun startCalibration() {
         if (feat == null) { result.text = "Espere o rosto aparecer antes de calibrar."; return }
@@ -334,23 +294,13 @@ class OlharActivity : ComponentActivity() {
             result.text = "Poucas medidas (rosto sumiu?). Calibre de novo."
             return
         }
-        val c = Array(3) { z -> FloatArray(3) { k -> samples[z].map { it[k] }.average().toFloat() } }
-        val sd = FloatArray(3) { k ->
-            val v = (0 until 3).map { z -> samples[z].map { (it[k] - c[z][k]).let { d -> d * d } }.average() }.average()
-            sqrt(v).toFloat().coerceAtLeast(1e-3f)
-        }
-        centers = c
-        spread = sd
-        // separação: menor distância entre alvos, em desvios típicos
-        var minSep = Float.MAX_VALUE
-        for (a in 0 until 3) for (b in a + 1 until 3) {
-            var d = 0f
-            for (k in 0 until 3) { val v = (c[a][k] - c[b][k]) / sd[k]; d += v * v }
-            minSep = minOf(minSep, sqrt(d))
-        }
+        val cal = GazeCore.Calibration.fromSamples(samples.toList())
+        calibration = cal
+        GazeCore.saveCalibration(Prefs.of(this), cal)
+        val minSep = cal.separation()
         val nota = when { minSep >= 4f -> "boa"; minSep >= 2f -> "razoável"; else -> "fraca" }
         result.text = String.format(java.util.Locale.US,
-            "Calibrado. Separação entre os alvos: %.1f (%s). Agora toque em Testar.", minSep, nota)
+            "Calibrado e guardado. Separação entre os alvos: %.1f (%s). Agora toque em Testar.", minSep, nota)
         testBtn.isEnabled = true
     }
 
@@ -367,8 +317,6 @@ class OlharActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val MODEL = "face_landmarker.task"
-        private const val SMOOTH = 0.35f
         private val CAL_ORDER = intArrayOf(1, 0, 2, 1, 2, 0)
         private const val CAL_STEP_MS = 2200L
         private const val SETTLE_MS = 700L

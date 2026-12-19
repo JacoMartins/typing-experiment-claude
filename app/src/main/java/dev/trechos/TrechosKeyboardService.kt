@@ -60,6 +60,12 @@ class TrechosKeyboardService : InputMethodService() {
     private var phraseStrip: LinearLayout? = null
     private var phraseText: TextView? = null
     private var phraseCycle: TextView? = null
+    private var phraseIcon: TextView? = null
+    // experimento: escolher a frase com o olhar (câmera só com o teclado aberto)
+    private var gaze: dev.trechos.gaze.GazeTracker? = null
+    private var gazeOn = false
+    private var gazeZone = -1
+    private var gazeFailed = false
     private var phraseSugs: List<dev.trechos.phrase.PhraseAlign.Suggestion> = emptyList()
     private var phraseIdx = 0
     private val phraseRunnable = Runnable { runPhrase() }
@@ -271,6 +277,7 @@ class TrechosKeyboardService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        stopGaze()
         clipboard.removePrimaryClipChangedListener(clipListener)
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
         worker.shutdownNow()
@@ -395,6 +402,7 @@ class TrechosKeyboardService : InputMethodService() {
         applyTheme(KeyboardTheme.byId(prefs.getString(Prefs.THEME, null)))
         autoToken = prefs.getBoolean(Prefs.AUTO_TOKEN, true)
         phrasesOn = prefs.getBoolean(Prefs.PHRASES, true)
+        gazeOn = prefs.getBoolean(dev.trechos.gaze.GazeCore.PREF_ON, false)
         ensurePhraseModel()
         languages = (prefs.getString(Prefs.LANGUAGES, "pt,en") ?: "pt,en")
             .split(',').filter { it in LANGUAGE_FILES }.ifEmpty { listOf("pt") }
@@ -422,6 +430,12 @@ class TrechosKeyboardService : InputMethodService() {
             key == Prefs.LANGUAGES || key == Prefs.LANGUAGE -> {
                 readSettings()
                 setLanguage(language)
+            }
+            key == dev.trechos.gaze.GazeCore.PREF_ON || key == dev.trechos.gaze.GazeCore.PREF_CAL -> {
+                gazeOn = prefs.getBoolean(dev.trechos.gaze.GazeCore.PREF_ON, false)
+                gazeFailed = false
+                stopGaze()
+                if (isInputViewShown) updateGaze()
             }
             key == Prefs.RESET -> loadModel()
             key == Prefs.CLIP_RESET -> {
@@ -616,9 +630,11 @@ class TrechosKeyboardService : InputMethodService() {
             if (hasMediaPermission()) { panelTab = PanelTab.PRINTS; openClipboard() }
         }
         refresh()
+        updateGaze()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        stopGaze()
         hideOverlay()
         super.onFinishInputView(finishingInput)
     }
@@ -1884,12 +1900,14 @@ class TrechosKeyboardService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(PHRASE_H)
         }
-        strip.addView(TextView(this).apply {
-            text = "✦"
+        val icon = TextView(this).apply {
+            text = if (gaze != null) "◉" else "✦"
             setTextColor(ACCENT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             gravity = Gravity.CENTER
-        }, LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.MATCH_PARENT))
+        }
+        phraseIcon = icon
+        strip.addView(icon, LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.MATCH_PARENT))
         val tv = TextView(this).apply {
             setTextColor(FG)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
@@ -2002,8 +2020,54 @@ class TrechosKeyboardService : InputMethodService() {
 
     private fun showPhrase(sugs: List<dev.trechos.phrase.PhraseAlign.Suggestion>) {
         phraseSugs = sugs
-        phraseIdx = 0
+        // com o olhar, a frase escolhida é a do lado para onde você está olhando
+        phraseIdx = if (gaze != null && gazeZone in sugs.indices) gazeZone else 0
         renderPhrase()
+    }
+
+    // ---------------------------------------------------------------- olhar (experimento)
+
+    /** Liga a câmera do olhar se tudo permite (faixa visível, calibrado, campo comum); senão desliga. */
+    private fun updateGaze() {
+        val cal = dev.trechos.gaze.GazeCore.loadCalibration(prefs)
+        val want = gazeOn && !gazeFailed && cal != null && phraseStrip?.visibility == View.VISIBLE &&
+            !numeric && !plainField() &&
+            checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!want || cal == null) { stopGaze(); return }
+        if (gaze != null) return
+        gazeZone = -1
+        gaze = dev.trechos.gaze.GazeTracker(this, cal,
+            onZone = { z -> onGazeZone(z) },
+            onLongBlink = { onGazeBlink() },
+            onError = { m -> onGazeError(m) }).also { it.start() }
+        phraseIcon?.text = "◉"
+    }
+
+    private fun stopGaze() {
+        gaze?.stop()
+        gaze = null
+        gazeZone = -1
+        phraseIcon?.text = "✦"
+    }
+
+    private fun onGazeZone(z: Int) {
+        gazeZone = z
+        if (z in phraseSugs.indices && z != phraseIdx) { phraseIdx = z; renderPhrase() }
+    }
+
+    private fun onGazeBlink() {
+        val tv = phraseText ?: return
+        if (phraseStrip?.visibility != View.VISIBLE || phraseSugs.isEmpty()) return
+        tap(tv)
+        acceptPhrase(all = true)
+    }
+
+    private fun onGazeError(msg: String) {
+        // não fica tentando de novo a cada tecla: só depois de mexer na opção
+        gazeFailed = true
+        stopGaze()
+        phraseText?.text = "Olhar: $msg"
+        CrashLog.record(this, RuntimeException("olhar: $msg"))
     }
 
     /** Palavras novas da sugestão, com os marcadores resolvidos (<link> = link copiado); para no que não dá para preencher. */
