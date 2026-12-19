@@ -674,6 +674,20 @@ class TrechosKeyboardService : InputMethodService() {
             v == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
     }
 
+    /**
+     * Campos em que trocar o que você digita atrapalha mais do que ajuda: senha, e-mail, endereço
+     * web e os que o próprio app pede sem sugestões. Neles a grade do Híbrido e o swipe ficam
+     * desligados (as letras saem exatamente como tocadas); a barra só sugere, nunca troca.
+     */
+    private fun plainField(): Boolean {
+        val t = currentInputEditorInfo?.inputType ?: return false
+        if (t and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return false
+        val v = t and InputType.TYPE_MASK_VARIATION
+        return isPasswordField() || v == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+            v == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS || v == InputType.TYPE_TEXT_VARIATION_URI ||
+            (t and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0
+    }
+
     /** Texto mais longo, só para a previsão: alimenta o cache da conversa. */
     private fun contextText(): String =
         currentInputConnection?.getTextBeforeCursor(2000, 0)?.toString() ?: ""
@@ -690,6 +704,8 @@ class TrechosKeyboardService : InputMethodService() {
         val gen = ++generation
         updateBar()
         if (numeric) { showWords(emptyList(), clickable = false); return }
+        // senha: nada de sugestão (nem lida pelo previsor)
+        if (isPasswordField()) { updateHybrid(before); showWords(emptyList(), clickable = false); return }
         updateHybrid(before)
         val wantGrid = gridShown || (mode == Mode.HIBRIDO && gridArmed)
         // relê o documento de vez em quando (o texto muda enquanto você escreve)
@@ -1017,6 +1033,12 @@ class TrechosKeyboardService : InputMethodService() {
      */
     private fun updateHybrid(before: String) {
         if (mode != Mode.HIBRIDO || clipOpen) return
+        if (plainField()) {
+            // senha, e-mail, link: QWERTY puro, a grade nunca troca as letras
+            setArmed(false)
+            if (hybridGrid) { hybridGrid = false; hideOverlay(); showHybrid() }
+            return
+        }
         var i = before.length
         while (i > 0 && before[i - 1].isLetter()) i--
         val typed = before.length - i
@@ -1048,7 +1070,7 @@ class TrechosKeyboardService : InputMethodService() {
         threshold = dp(26).toFloat()
         startsOnLetter = { x, y -> layer == Layer.LETTERS && letterKeyAt(x, y) != null }
         // segurou a tecla (popup de acentos aberto, ou quase): é escolha de acento, não swipe
-        canStart = { accentPanel == null }
+        canStart = { accentPanel == null && !plainField() }
         maxStartMs = LONG_PRESS_MS - 60
         onGestureStart = { pts -> gestureStart(pts) }
         onGestureMove = { x, y -> gestureMove(x, y) }
